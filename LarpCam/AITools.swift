@@ -11,6 +11,8 @@ struct AIMasks {
     var foreground: VNInstanceMaskObservation?
     var handler: VNImageRequestHandler?
     var sky: CIImage?
+    /// Relative Tiefe (hell = nah), nur mit Depth-Anything-Modell
+    var depth: CIImage?
     var size: CGSize = .zero
 }
 
@@ -37,6 +39,9 @@ enum AITools {
             m.person = scaled(CIImage(cvPixelBuffer: pb), to: m.size)
         }
         m.sky = skyMask(img)
+        if ModelKit.shared.available(.depth) {
+            m.depth = ModelKit.shared.depth(img).map { scaled($0.transformed(by: CGAffineTransform(translationX: -$0.extent.minX, y: -$0.extent.minY)), to: m.size) }
+        }
         return m
     }
 
@@ -209,7 +214,12 @@ enum AITools {
         let m = min(e.width, e.height)
 
         if let mask = strokeMask(p.strokes, size: e.size) {
-            img = inpaint(img, mask: mask.transformed(by: CGAffineTransform(translationX: e.minX, y: e.minY)))
+            let mk = mask.transformed(by: CGAffineTransform(translationX: e.minX, y: e.minY))
+            if ModelKit.shared.available(.lama), let out = ModelKit.shared.inpaint(img, mask: mk, key: "\(p.strokes.count)-\(p.strokes.last?.points.count ?? 0)-\(p.strokes.map(\.radius))") {
+                img = out
+            } else {
+                img = inpaint(img, mask: mk)
+            }
         }
         if p.sky != .none, let sm = masks?.sky, let sky = skyImage(p.sky, size: e.size) {
             let mk = scaled(sm, to: e.size).transformed(by: CGAffineTransform(translationX: e.minX, y: e.minY))
@@ -225,7 +235,19 @@ enum AITools {
         if needsSubject, let masks, let sub = subjectMask(masks, selected: p.selected) {
             let mk = scaled(sub, to: e.size).transformed(by: CGAffineTransform(translationX: e.minX, y: e.minY))
             if p.aiBlur > 0 {
-                let inv = mk.applyingFilter("CIColorInvert").clampedToExtent().applyingGaussianBlur(sigma: m * 0.004).cropped(to: e)
+                var inv = mk.applyingFilter("CIColorInvert").clampedToExtent().applyingGaussianBlur(sigma: m * 0.004).cropped(to: e)
+                if let d = masks.depth {
+                    // Mit Tiefe: je weiter hinter dem Motiv, desto unschärfer, wie bei einem echten Objektiv
+                    let dm = scaled(d, to: e.size).transformed(by: CGAffineTransform(translationX: e.minX, y: e.minY))
+                    let ds = depthAt(dm, mask: mk)
+                    let k = 3.0
+                    let far = dm.applyingFilter("CIColorMatrix", parameters: [
+                        "inputRVector": CIVector(x: -k, y: 0, z: 0, w: 0), "inputGVector": CIVector(x: -k, y: 0, z: 0, w: 0),
+                        "inputBVector": CIVector(x: -k, y: 0, z: 0, w: 0), "inputAVector": CIVector(x: 0, y: 0, z: 0, w: 1),
+                        "inputBiasVector": CIVector(x: k * ds - 0.05, y: k * ds - 0.05, z: k * ds - 0.05, w: 0)
+                    ]).applyingFilter("CIColorClamp").clampedToExtent().applyingGaussianBlur(sigma: m * 0.003).cropped(to: e)
+                    inv = far.applyingFilter("CIMultiplyCompositing", parameters: [kCIInputBackgroundImageKey: inv]).cropped(to: e)
+                }
                 img = img.clampedToExtent().applyingFilter("CIMaskedVariableBlur", parameters: [
                     "inputMask": inv, kCIInputRadiusKey: p.aiBlur * m * 0.03
                 ]).cropped(to: e)
@@ -248,6 +270,20 @@ enum AITools {
             img = img.applyingFilter("CISharpenLuminance", parameters: [kCIInputSharpnessKey: p.sharpen * 0.8, kCIInputRadiusKey: 1.5])
         }
         return img.cropped(to: e)
+    }
+
+    /// Mittlere Tiefe unter der Motivmaske
+    static func depthAt(_ depth: CIImage, mask: CIImage) -> Double {
+        let e = depth.extent
+        let both = depth.applyingFilter("CIMultiplyCompositing", parameters: [kCIInputBackgroundImageKey: mask]).cropped(to: e)
+        func avg(_ i: CIImage) -> Double {
+            guard let o = CIFilter(name: "CIAreaAverage", parameters: [kCIInputImageKey: i, kCIInputExtentKey: CIVector(cgRect: e)])?.outputImage else { return 0 }
+            var px = [Float](repeating: 0, count: 4)
+            Composer.ctx.render(o, toBitmap: &px, rowBytes: 16, bounds: CGRect(x: 0, y: 0, width: 1, height: 1), format: .RGBAf, colorSpace: nil)
+            return Double(px[0])
+        }
+        let mm = avg(mask)
+        return mm > 0.01 ? avg(both) / mm : 0.6
     }
 
     static func stylize(_ img: CIImage, _ s: StylePreset, m: CGFloat) -> CIImage {

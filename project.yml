@@ -1,6 +1,13 @@
 name: LarpCam
 options:
   bundleIdPrefix: app.larpcam
+packages:
+  StableDiffusion:
+    url: https://github.com/apple/ml-stable-diffusion
+    from: 1.1.0
+  ZIPFoundation:
+    url: https://github.com/weichsel/ZIPFoundation
+    from: 0.9.19
   deploymentTarget:
     iOS: "18.0"
 targets:
@@ -11,17 +18,25 @@ targets:
       - path: LarpCam
         excludes:
           - "LUTs/**"
+          - "MLModels/**"
       - path: LarpCam/LUTs
         type: folder
         buildPhase: resources
+      - path: LarpCam/MLModels
+        type: folder
+        buildPhase: resources
+    dependencies:
+      - package: StableDiffusion
+        product: StableDiffusion
+      - package: ZIPFoundation
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.larpcam.camera
         PRODUCT_NAME: LarpCam
         SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "1"
-        MARKETING_VERSION: "2.1"
-        CURRENT_PROJECT_VERSION: "4"
+        MARKETING_VERSION: "2.2"
+        CURRENT_PROJECT_VERSION: "5"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_CFBundleDisplayName: LarpCam

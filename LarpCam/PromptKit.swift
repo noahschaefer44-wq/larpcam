@@ -88,16 +88,16 @@ enum PromptLibrary {
 // MARK: Ziele
 
 enum PromptTarget: String, CaseIterable, Identifiable {
-    case playground = "Image Playground", chatgpt = "ChatGPT", gemini = "Gemini", claude = "Claude"
+    case diffusion = "Stable Diffusion", playground = "Image Playground", chatgpt = "ChatGPT", gemini = "Gemini", claude = "Claude"
     var id: String { rawValue }
 
-    var local: Bool { self == .playground }
+    var local: Bool { self == .playground || self == .diffusion }
 
     /// Web-Adresse mit vorausgefülltem Prompt, wo die Seite das unterstützt
     func url(_ prompt: String) -> URL? {
         let q = prompt.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
         switch self {
-        case .playground: return nil
+        case .playground, .diffusion: return nil
         case .chatgpt: return URL(string: "https://chatgpt.com/?q=" + q)
         case .claude: return URL(string: "https://claude.ai/new?q=" + q)
         case .gemini: return URL(string: "https://gemini.google.com/app")
@@ -154,6 +154,9 @@ enum PromptOptimizer {
         if target == .playground {
             ask += "\nGib stattdessen nur 2 bis 4 kurze Stichworte zurück, je höchstens vier Wörter, durch Kommas getrennt."
         }
+        if target == .diffusion {
+            ask += "\nDas Ziel ist Stable Diffusion 1.5. Antworte stattdessen auf ENGLISCH als Liste kurzer Begriffe, durch Kommas getrennt, höchstens 60 Wörter: Motiv, Stil, Licht, Farben, Kamera und Qualität. Keine ganzen Sätze."
+        }
         let r = try await session.respond(to: ask)
         return r.content.trimmingCharacters(in: CharacterSet(charactersIn: "\"„“ \n"))
     }
@@ -179,11 +182,48 @@ enum PromptOptimizer {
         (["noir", "detektiv"], "Film-noir-Ästhetik, harte Schatten, Regen, Schwarzweiß", false)
     ]
 
+    /// Englische Begriffe für Stable Diffusion, das deutsche Sätze kaum versteht
+    private static let english: [(keys: [String], text: String)] = [
+        (["anime", "manga"], "anime style, cel shading, studio ghibli inspired, vibrant colors"),
+        (["pixar", "3d", "animation"], "3d animated character, pixar style, soft studio lighting, expressive eyes"),
+        (["comic", "superheld"], "comic book panel, bold ink lines, halftone dots, dynamic angle, superhero"),
+        (["öl", "gemälde", "gemalt", "malerei"], "oil painting, visible brush strokes, warm gallery light"),
+        (["aquarell"], "watercolor painting, soft gradients, textured paper"),
+        (["skizze", "bleistift", "zeichnung"], "pencil sketch, fine hatching, graphite"),
+        (["lego", "klemmbaustein"], "made of lego bricks, plastic toy, macro photo"),
+        (["cyberpunk", "neon"], "cyberpunk city at night, neon signs, magenta and cyan, wet street reflections"),
+        (["magazin", "cover", "titelbild"], "glossy magazine cover, studio lighting, fashion photography"),
+        (["film", "kino", "plakat", "poster"], "cinematic movie poster, dramatic lighting, film still"),
+        (["90er", "retro", "vintage", "wegwerf"], "90s disposable camera photo, direct flash, film grain, warm colors"),
+        (["bühne", "konzert", "festival", "rockstar"], "rock star on a big stage, backlight, light beams, fog, crowd"),
+        (["strand", "urlaub", "meer", "küste"], "sunny beach, golden afternoon light, turquoise water"),
+        (["winter", "schnee"], "snowy winter landscape, falling snowflakes, warm backlight"),
+        (["herbst"], "autumn, golden leaves, low sun"),
+        (["nacht", "stadt"], "city at night, bokeh lights"),
+        (["noir", "detektiv"], "film noir, hard shadows, rain, black and white"),
+        (["model", "mode", "fashion"], "fashion editorial, model pose"),
+        (["astronaut", "weltall", "space"], "astronaut, outer space, stars, earth in background"),
+        (["fantasy", "elfe", "magie", "zauber"], "fantasy art, magical glow, enchanted forest"),
+        (["porträt", "portrait"], "portrait, 85mm lens, shallow depth of field")
+    ]
+
+    static let negativeDiffusion = "lowres, blurry, deformed hands, extra fingers, extra limbs, bad anatomy, watermark, text, logo, jpeg artifacts, oversaturated"
+
+    static func diffusionRules(_ text: String, context: PromptContext) -> String {
+        let lower = text.lowercased()
+        var parts = english.filter { e in e.keys.contains { lower.contains($0) } }.map(\.text)
+        if parts.isEmpty { parts.append(text) }
+        if context.hasPerson || context.subject == "Porträt" { parts.append("same person, detailed face") }
+        parts.append("highly detailed, sharp focus, professional photography, beautiful lighting")
+        return parts.joined(separator: ", ")
+    }
+
     /// Regelwerk ohne Sprachmodell
     static func rules(_ text: String, context: PromptContext, target: PromptTarget) -> String {
         let lower = text.lowercased()
         let hits = styles.filter { s in s.keys.contains { lower.contains($0) } }
         let drawn = hits.contains { $0.drawn }
+        if target == .diffusion { return diffusionRules(text, context: context) }
         if target == .playground {
             var concepts = [text]
             concepts += hits.prefix(2).map { $0.text.components(separatedBy: ",").first ?? $0.text }
@@ -218,6 +258,8 @@ struct PromptSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var text = ""
     @State private var target: PromptTarget = .chatgpt
+    @State private var strength = 0.55
+    @ObservedObject private var sd = Diffusion.shared
     @State private var category = "Für dich"
     @State private var improving = false
     @State private var playground = false
@@ -300,6 +342,9 @@ struct PromptSheet: View {
                                 }
                             }
                         }
+                        if target == .diffusion {
+                            diffusionPanel
+                        }
                         Button { send() } label: {
                             Text(target.local ? "Auf dem iPhone erzeugen" : "Foto und Prompt an \(target.rawValue)")
                                 .font(.system(size: 16, weight: .semibold))
@@ -308,13 +353,15 @@ struct PromptSheet: View {
                         }
                         .buttonStyle(PressStyle())
                         .glass(Capsule(), tint: Palette.acc)
-                        .disabled(text.isEmpty)
+                        .disabled(text.isEmpty || (target == .diffusion && !diffusionIdle))
                         if !target.local {
                             Button("Lieber über das Teilen-Menü an die App") { share = true }
                                 .font(.system(size: 14, weight: .medium))
                                 .foregroundStyle(Palette.ink)
                         }
-                        Text(target.local
+                        Text(target == .diffusion
+                             ? "Stable Diffusion rechnet auf dem iPhone, das Foto bleibt auf dem Gerät. Prompts auf Englisch wirken am besten, „Prompt verbessern“ übersetzt"
+                             : target.local
                              ? "Image Playground rechnet auf dem iPhone, das Foto bleibt auf dem Gerät"
                              : "Das Foto verlässt dabei dein iPhone und geht an \(target.rawValue). Es liegt in der Zwischenablage, im Chat einfach einfügen")
                             .font(.system(size: 12))
@@ -382,8 +429,63 @@ struct PromptSheet: View {
         }
     }
 
+    private var diffusionIdle: Bool {
+        switch sd.state {
+        case .ready, .failed: return sd.installed
+        default: return false
+        }
+    }
+
+    @ViewBuilder
+    private var diffusionPanel: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            switch sd.state {
+            case .missing:
+                Button { sd.download() } label: {
+                    Text("KI-Paket laden (\(Diffusion.downloadSize), WLAN empfohlen)")
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(Palette.ink)
+                        .padding(.horizontal, 14)
+                        .frame(height: 36)
+                }
+                .glass(Capsule())
+            case .downloading(let p):
+                ProgressView(value: p) { Text("Lädt  \(Int(p * 100)) %").font(.system(size: 13)).foregroundStyle(Palette.sec) }
+                Button("Abbrechen") { sd.cancel() }.font(.system(size: 13))
+            case .unpacking:
+                ProgressView { Text("Wird entpackt").font(.system(size: 13)).foregroundStyle(Palette.sec) }
+            case .loading:
+                ProgressView { Text("Modell startet, beim ersten Mal bis zu zwei Minuten").font(.system(size: 13)).foregroundStyle(Palette.sec) }
+            case .generating(let p):
+                ProgressView(value: p) { Text("Erzeugt  \(Int(p * 100)) %").font(.system(size: 13)).foregroundStyle(Palette.sec) }
+            case .failed(let m):
+                Text(m).font(.system(size: 13)).foregroundStyle(Palette.mut)
+                if !sd.installed { Button("Erneut laden") { sd.download() }.font(.system(size: 13)) }
+            case .ready:
+                EmptyView()
+            }
+            if sd.installed && image != nil {
+                HStack(spacing: 12) {
+                    Text("Nah am Foto").font(.system(size: 13)).foregroundStyle(Palette.sec)
+                    ValueSlider(value: $strength, range: 0.2...0.9)
+                    Text("Frei").font(.system(size: 13)).foregroundStyle(Palette.sec)
+                }
+            }
+        }
+    }
+
     private func send() {
         UIPasteboard.general.string = text
+        if target == .diffusion {
+            let prompt = text, start = image, s = Float(strength)
+            Task {
+                if let url = await sd.generate(prompt: prompt, negative: PromptOptimizer.negativeDiffusion, start: start, strength: s) {
+                    onGenerated(url)
+                    note = "Fertig. Das Bild liegt in der Bibliothek"
+                }
+            }
+            return
+        }
         if target.local {
             if PlaygroundSheet.supported { playground = true } else {
                 note = "Image Playground braucht ein iPhone mit Apple Intelligence. Wähle sonst eine Web-KI"

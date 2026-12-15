@@ -213,6 +213,8 @@ struct SettingsScreen: View {
                     Text("Platzhalter im Dateinamen: {datum}, {zeit}, {nr}, {modus}. Der Name gilt beim Sichern in Fotos.")
                 }
 
+                ModelSection()
+
                 Section("Display und Akku") {
                     Toggle("Volle Helligkeit in der Kamera", isOn: $s.brightnessBoost)
                     Toggle("Akku sparen (30 Bilder pro Sekunde)", isOn: $s.dimUI)
@@ -382,5 +384,52 @@ struct OnboardingView: View {
         }
         .tint(Palette.acc)
         .padding(16)
+    }
+}
+
+/// Status der zusätzlichen KI-Modelle
+struct ModelSection: View {
+    @ObservedObject private var sd = Diffusion.shared
+    @State private var confirm = false
+
+    var body: some View {
+        Section {
+            row("Objekte entfernen", "LaMa", ModelKit.shared.available(.lama))
+            row("Hochrechnen 4×", "Real-ESRGAN", ModelKit.shared.available(.esrgan))
+            row("Tiefe für Porträt-Unschärfe", "Depth Anything V2", ModelKit.shared.available(.depth))
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Bilder erzeugen")
+                    Text("Stable Diffusion 1.5, \(Diffusion.downloadSize)").font(.system(size: 12)).foregroundStyle(Palette.mut)
+                }
+                Spacer()
+                switch sd.state {
+                case .downloading(let p): Text("\(Int(p * 100)) %").monospacedDigit().foregroundStyle(Palette.sec)
+                case .unpacking: ProgressView()
+                default:
+                    if sd.installed {
+                        Button("Löschen", role: .destructive) { confirm = true }
+                    } else {
+                        Button("Laden") { sd.download() }
+                    }
+                }
+            }
+        } header: { Text("KI-Modelle") } footer: {
+            Text("Die ersten drei sind in der App enthalten. Stable Diffusion lädst du einmal, am besten im WLAN. Alles rechnet auf dem iPhone.")
+        }
+        .confirmationDialog("Stable Diffusion löschen?", isPresented: $confirm) {
+            Button("Löschen", role: .destructive) { sd.remove() }
+        }
+    }
+
+    private func row(_ title: String, _ model: String, _ on: Bool) -> some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                Text(model).font(.system(size: 12)).foregroundStyle(Palette.mut)
+            }
+            Spacer()
+            Text(on ? "Bereit" : "Fehlt").foregroundStyle(on ? Palette.acc : Palette.mut)
+        }
     }
 }

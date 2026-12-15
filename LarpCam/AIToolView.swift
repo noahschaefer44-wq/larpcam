@@ -139,7 +139,8 @@ struct AITool: View {
             }
             labeled("Schärfen", value: $m.params.sharpen)
             Toggle(isOn: $m.params.upscale) {
-                Text("Beim Sichern auf doppelte Größe hochrechnen").font(.system(size: 14)).foregroundStyle(Palette.ink)
+                Text(ModelKit.shared.available(.esrgan) ? "Beim Sichern mit KI hochrechnen (4×, bis 2400 px)" : "Beim Sichern auf doppelte Größe hochrechnen")
+                    .font(.system(size: 14)).foregroundStyle(Palette.ink)
             }
             .tint(Palette.acc)
         }
@@ -147,7 +148,7 @@ struct AITool: View {
 
     private var promptInfo: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Schreib, was aus dem Foto werden soll. Die Mini-KI verbessert den Prompt, dann geht er an Image Playground auf dem iPhone oder an ChatGPT, Gemini oder Claude")
+            Text("Schreib, was aus dem Foto werden soll. Die Mini-KI verbessert den Prompt, dann geht er an Stable Diffusion oder Image Playground auf dem iPhone oder an ChatGPT, Gemini oder Claude")
                 .font(.system(size: 13))
                 .foregroundStyle(Palette.sec)
             chip("Prompt öffnen", on: true) { promptOpen = true }

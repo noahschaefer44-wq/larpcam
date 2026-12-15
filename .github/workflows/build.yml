@@ -20,6 +20,16 @@ jobs:
           if [ -n "$X" ]; then sudo xcode-select -s "$X"; fi
           xcodebuild -version
 
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: KI-Modelle laden
+        run: |
+          pip install --quiet huggingface_hub coremltools
+          python tools/fetch_models.py
+          du -sh LarpCam/MLModels/* || true
+
       - name: Xcode-Projekt erzeugen
         run: |
           brew install xcodegen
@@ -37,6 +47,7 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
+            -skipPackagePluginValidation \
             build
 
       - name: Als IPA verpacken

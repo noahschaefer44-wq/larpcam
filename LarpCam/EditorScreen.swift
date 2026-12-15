@@ -128,7 +128,7 @@ final class EditorModel: ObservableObject {
     func importGenerated(_ url: URL) {
         guard let data = try? Data(contentsOf: url) else { return }
         var p = EditParams()
-        p.info.device = "Image Playground"
+        p.info.device = "KI-Bild"
         let item = store.add(original: data, raw: false, processed: nil, params: p)
         var copy = item
         copy.analyzed = true
@@ -255,7 +255,11 @@ final class EditorModel: ObservableObject {
                 guard let src = self.source else { cont.resume(returning: nil); return }
                 var geo = Develop.geometry(src, p)
                 if p.upscale {
-                    geo = geo.applyingFilter("CILanczosScaleTransform", parameters: [kCIInputScaleKey: 2.0, kCIInputAspectRatioKey: 1.0])
+                    if let up = ModelKit.shared.upscale(Composer.origin(geo)) {
+                        geo = up
+                    } else {
+                        geo = geo.applyingFilter("CILanczosScaleTransform", parameters: [kCIInputScaleKey: 2.0, kCIInputAspectRatioKey: 1.0])
+                    }
                 }
                 let auto = p.auto ? geo.autoAdjustmentFilters(options: [.redEye: false]) : []
                 var proxyMasks: AIMasks?
