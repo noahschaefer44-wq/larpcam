@@ -23,6 +23,9 @@ final class ModelKit {
 
     func available(_ k: Kind) -> Bool { url(k) != nil }
 
+    static var debug = false
+    static func log(_ s: String) { if debug { print("PROBE", s) } }
+
     func model(_ k: Kind) -> MLModel? {
         lock.lock(); defer { lock.unlock() }
         if let m = models[k] { return m }
@@ -55,7 +58,7 @@ final class ModelKit {
         let side = ModelKit.inputSide(inputs[imageName]!) ?? 512
 
         // Bereich der Striche finden
-        guard let box = ModelKit.maskBounds(mask.cropped(to: e)) else { return img }
+        guard let box = ModelKit.maskBounds(mask.cropped(to: e)) else { ModelKit.log("inpaint: leere Maske"); return img }
         let pad = max(box.width, box.height) * 0.6 + 32
         var region = box.insetBy(dx: -pad, dy: -pad)
         let s = min(max(region.width, region.height, CGFloat(side)), min(e.width, e.height))
@@ -75,7 +78,8 @@ final class ModelKit {
               let out = try? m.prediction(from: provider),
               let name = m.modelDescription.outputDescriptionsByName.keys.first,
               let value = out.featureValue(for: name),
-              var result = ModelKit.image(value, normalize: false) else { return nil }
+              var result = ModelKit.image(value, normalize: false) else { ModelKit.log("inpaint: Vorhersage fehlgeschlagen"); return nil }
+        ModelKit.log("inpaint box \(box) region \(region) mask \(mask.extent) img \(e)")
         let r = result.extent
         result = result.transformed(by: CGAffineTransform(scaleX: s / r.width, y: s / r.height))
             .transformed(by: CGAffineTransform(translationX: region.minX, y: region.minY))

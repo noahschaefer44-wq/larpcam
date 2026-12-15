@@ -90,6 +90,10 @@ final class PipelineTests: XCTestCase {
         var p = EditParams()
         // Strich über das schwarze Quadrat (oben links, Koordinaten oben links normalisiert)
         p.strokes = [Stroke(points: [CGPoint(x: 0.1, y: 0.2), CGPoint(x: 0.16, y: 0.2), CGPoint(x: 0.13, y: 0.22)], radius: 0.05)]
+        ModelKit.debug = true
+        if let mk = AITools.strokeMask(p.strokes, size: img.extent.size) {
+            print("PROBE strokeMask", mk.extent, "bounds", ModelKit.maskBounds(mk) as Any, "stats", PipelineTests.stats(mk))
+        }
         let t = Date()
         let out = AITools.apply(img, p, masks: nil)
         print("LAMA Zeit", Date().timeIntervalSince(t))
