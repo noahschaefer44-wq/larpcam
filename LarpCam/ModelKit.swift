@@ -175,17 +175,40 @@ final class ModelKit {
         let e = mask.extent
         let k: CGFloat = 256 / max(e.width, e.height)
         let w = max(1, Int(e.width * k)), h = max(1, Int(e.height * k))
-        var px = [UInt8](repeating: 0, count: w * h)
         let small = mask.transformed(by: CGAffineTransform(translationX: -e.minX, y: -e.minY)).transformed(by: CGAffineTransform(scaleX: k, y: k))
-        Composer.ctx.render(small, toBitmap: &px, rowBytes: w, bounds: CGRect(x: 0, y: 0, width: w, height: h), format: .R8, colorSpace: nil)
+        guard let pb = buffer(small, w, h) else { return nil }
+        let px = bytes(pb)
         var minX = w, minY = h, maxX = -1, maxY = -1
-        for y in 0..<h { for x in 0..<w where px[y * w + x] > 20 {
+        for y in 0..<h { for x in 0..<w where px[(y * w + x) * 4 + 2] > 20 {
             minX = min(minX, x); maxX = max(maxX, x); minY = min(minY, y); maxY = max(maxY, y)
         } }
         guard maxX >= 0 else { return nil }
-        // Bitmap-Zeilen laufen von oben, Core Image von unten
+        // Pixelpuffer-Zeilen laufen von oben, Core Image von unten
         return CGRect(x: e.minX + CGFloat(minX) / k, y: e.minY + CGFloat(h - 1 - maxY) / k,
                       width: CGFloat(maxX - minX + 1) / k, height: CGFloat(maxY - minY + 1) / k)
+    }
+
+    /// Rendert in einen BGRA-Pixelpuffer. Core Image kennt dessen Ausrichtung, daher kein Kippen.
+    static func buffer(_ img: CIImage, _ w: Int, _ h: Int) -> CVPixelBuffer? {
+        var pb: CVPixelBuffer?
+        let attrs = [kCVPixelBufferIOSurfacePropertiesKey as String: [:]] as CFDictionary
+        CVPixelBufferCreate(nil, w, h, kCVPixelFormatType_32BGRA, attrs, &pb)
+        guard let pb else { return nil }
+        Composer.ctx.render(img, to: pb, bounds: CGRect(x: 0, y: 0, width: w, height: h), colorSpace: CGColorSpace(name: CGColorSpace.sRGB))
+        return pb
+    }
+
+    /// Bytes eines BGRA-Puffers, dicht gepackt, Zeile 0 oben
+    static func bytes(_ pb: CVPixelBuffer) -> [UInt8] {
+        CVPixelBufferLockBaseAddress(pb, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(pb, .readOnly) }
+        let w = CVPixelBufferGetWidth(pb), h = CVPixelBufferGetHeight(pb), row = CVPixelBufferGetBytesPerRow(pb)
+        var out = [UInt8](repeating: 0, count: w * h * 4)
+        guard let base = CVPixelBufferGetBaseAddress(pb) else { return out }
+        out.withUnsafeMutableBytes { dst in
+            for y in 0..<h { memcpy(dst.baseAddress!.advanced(by: y * w * 4), base.advanced(by: y * row), w * 4) }
+        }
+        return out
     }
 
     /// Bild als Modell-Eingabe: Pixelpuffer oder MLMultiArray (1×3×H×W bzw. 1×1×H×W, Werte 0 bis 1)
@@ -209,9 +232,10 @@ final class ModelKit {
         guard let c = d.multiArrayConstraint else { return nil }
         let shape = c.shape.map(\.intValue)
         let channels = shape.count >= 3 ? shape[shape.count - 3] : 1
-        var px = [UInt8](repeating: 0, count: w * h * 4)
-        Composer.ctx.render(fitted, toBitmap: &px, rowBytes: w * 4, bounds: CGRect(x: 0, y: 0, width: w, height: h),
-                            format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.sRGB))
+        guard let src = buffer(fitted, w, h) else { return nil }
+        let px = bytes(src)
+        // BGRA: Kanal r = 2, g = 1, b = 0
+        let order = [2, 1, 0]
         let type: MLMultiArrayDataType = c.dataType == .float16 ? .float16 : .float32
         guard let arr = try? MLMultiArray(shape: c.shape, dataType: type) else { return nil }
         let strides = arr.strides.map(\.intValue)
@@ -222,14 +246,14 @@ final class ModelKit {
             let ptr = arr.dataPointer.bindMemory(to: Float16.self, capacity: count)
             for ch in 0..<channels { for y in 0..<h { for x in 0..<w {
                 let i = (y * w + x) * 4
-                let v = gray || channels == 1 ? Float(px[i]) / 255 : Float(px[i + ch]) / 255
+                let v = gray || channels == 1 ? Float(px[i + 2]) / 255 : Float(px[i + order[min(ch, 2)]]) / 255
                 ptr[ch * cs + y * ys + x * xs] = Float16(v)
             } } }
         } else {
             let ptr = arr.dataPointer.bindMemory(to: Float.self, capacity: count)
             for ch in 0..<channels { for y in 0..<h { for x in 0..<w {
                 let i = (y * w + x) * 4
-                ptr[ch * cs + y * ys + x * xs] = gray || channels == 1 ? Float(px[i]) / 255 : Float(px[i + ch]) / 255
+                ptr[ch * cs + y * ys + x * xs] = gray || channels == 1 ? Float(px[i + 2]) / 255 : Float(px[i + order[min(ch, 2)]]) / 255
             } } }
         }
         return MLFeatureValue(multiArray: arr)
@@ -276,10 +300,11 @@ final class ModelKit {
         for i in 0..<(w * h) {
             for c in 0..<3 {
                 let v = vals[i * nc + min(c, nc - 1)]
-                px[i * 4 + c] = UInt8(max(0, min(255, (v - offset) * scale * 255)))
+                // RGB nach BGRA
+                px[i * 4 + (2 - c)] = UInt8(max(0, min(255, (v - offset) * scale * 255)))
             }
         }
-        return rgba(px, w, h)
+        return bgra(px, w, h)
     }
 
     private static func grayFromBuffer(_ pb: CVPixelBuffer, normalize: Bool) -> CIImage? {
@@ -310,12 +335,26 @@ final class ModelKit {
             let g = UInt8(max(0, min(255, (vals[i] - lo) / (hi - lo) * 255)))
             px[i * 4] = g; px[i * 4 + 1] = g; px[i * 4 + 2] = g
         }
-        return rgba(px, w, h)
+        return bgra(px, w, h)
     }
 
-    private static func rgba(_ px: [UInt8], _ w: Int, _ h: Int) -> CIImage? {
-        let data = Data(px)
-        return CIImage(bitmapData: data, bytesPerRow: w * 4, size: CGSize(width: w, height: h), format: .RGBA8,
-                       colorSpace: CGColorSpace(name: CGColorSpace.sRGB))
+    /// Dicht gepackte BGRA-Bytes (Zeile 0 oben) als CIImage über einen Pixelpuffer
+    private static func bgra(_ px: [UInt8], _ w: Int, _ h: Int) -> CIImage? {
+        var pb: CVPixelBuffer?
+        let attrs = [kCVPixelBufferIOSurfacePropertiesKey as String: [:]] as CFDictionary
+        CVPixelBufferCreate(nil, w, h, kCVPixelFormatType_32BGRA, attrs, &pb)
+        guard let pb else { return nil }
+        CVPixelBufferLockBaseAddress(pb, [])
+        if let base = CVPixelBufferGetBaseAddress(pb) {
+            let row = CVPixelBufferGetBytesPerRow(pb)
+            px.withUnsafeBytes { src in
+                for y in 0..<h { memcpy(base.advanced(by: y * row), src.baseAddress!.advanced(by: y * w * 4), w * 4) }
+            }
+        }
+        CVPixelBufferUnlockBaseAddress(pb, [])
+        let img = CIImage(cvPixelBuffer: pb, options: [.colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!])
+        // Puffer behalten, solange das Bild lebt: einmal fest rendern
+        guard let cg = Composer.ctx.createCGImage(img, from: img.extent) else { return img }
+        return CIImage(cgImage: cg)
     }
 }
