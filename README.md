@@ -16,6 +16,16 @@ iOS-Kamera-App: Sie erkennt, wo das Bild am schönsten wird, und führt dich mit
 | Tracking und Glättung | `CameraModel.swift`, `Smoothing.swift` | `VNTrackObjectRequest` verfolgt das Motiv zwischen den Erkennungen. Ein Kalman-Filter mit konstanter Geschwindigkeit glättet Rahmen und Motivpunkt |
 | GPU-Sucher und Looks | `Viewfinder.swift`, `Shaders.metal`, `Looks.swift` | MTKView: Das Kamerabild läuft mit einer 3D-LUT (25³) durch Core Image auf Metal. Rahmen, Raster, Pfeil und Wasserwaage zeichnet ein eigener Fragment-Shader |
 
+## Funktionen wie Framed
+
+- **Drei Modi:** Auto (KI findet den Ausschnitt), Rahmen (eigenen Ausschnitt ziehen, die App führt dich hin) und Pose (224 Posen mit Live-Abgleich der Gliedmaßen)
+- **Rahmen anpassen:** Den Vorschlag verschieben oder per Zwei-Finger-Geste skalieren. Er wird danach verfolgt, „Lösen“ gibt ihn wieder frei
+- **Sweet-Spot-Lock mit Hysterese:** Bei 85 % rastet der Rahmen ein und wird gelb, der Auslöser leuchtet auf, die Haptik meldet sich. Gelöst wird erst unter 78 %
+- **Eine Anweisung zur Zeit**, Rangfolge: Horizont, Neigung, Objektiv oder Zoom, Position, Pose, Belichtung. Zum nächsten echten Objektiv lautet sie „Auf 2× wechseln“. EV-Empfehlungen und Objektive übernimmst du per Antippen
+- **Aufnahme:** ProRAW auf Pro-Modellen, HEIC, Formate 3:4, 4:5, 1:1 und 9:16, Selfie-Kamera, Blitz, Tippen zum Fokussieren
+- **Editor:** Looks auf dem echten Foto mit einstellbarer Stärke. Licht: Belichtung, Kontrast, Lichter, Schatten, Weiß, Schwarz, Fade, Temperatur, Tönung. Farbe: HSL-Mischer in 8 Farben, Color Grading, Gradationskurve, Kalibrierung, Dynamik. Effekte: Korn, Halation, Glow, Lichteinfall, Kratzer, Staub, Bewegung, Vignette. Rahmen: Ohne, Weiß, Papier, Schwarz, Negativ, Daten (Kamera, Brennweite, Blende, Zeit, ISO). Dazu ein Datumsstempel
+- **Bibliothek:** Original plus Bearbeitung, jederzeit vom Original (auch RAW) neu bearbeitbar. Sichern in Fotos und Teilen, zum Beispiel zu Instagram
+
 ## Eigenes NIMA-Modell
 
 Ohne eigenes Modell bewertet Apples Ästhetik-Modell (`CalculateImageAestheticsScoresRequest`). Wenn du eine `NIMA.mlmodel` ins Projekt legst, nutzt die App sie automatisch auf der Neural Engine. Das Modell muss ein Bild als Eingabe haben und 10 Wahrscheinlichkeiten für die Noten 1 bis 10 ausgeben. Eine INT8- oder FP16-quantisierte Version erzeugst du mit `coremltools`.
