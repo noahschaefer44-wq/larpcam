@@ -37,6 +37,14 @@ final class ModelKit {
         return m
     }
 
+    /// Modelle im Hintergrund vorladen. Der erste Start auf der Neural Engine dauert,
+    /// sonst wartet der Editor beim ersten Strich darauf.
+    func warmUp() {
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 2) {
+            for k in [Kind.lama, .depth, .esrgan] where self.available(k) { _ = self.model(k) }
+        }
+    }
+
     /// Speicher freigeben, z. B. wenn der Editor schließt
     func unload() {
         lock.lock(); models = [:]; inpaintCache = nil; lock.unlock()

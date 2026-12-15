@@ -39,10 +39,14 @@ enum AITools {
             m.person = scaled(CIImage(cvPixelBuffer: pb), to: m.size)
         }
         m.sky = skyMask(img)
-        if ModelKit.shared.available(.depth) {
-            m.depth = ModelKit.shared.depth(img).map { scaled($0.transformed(by: CGAffineTransform(translationX: -$0.extent.minX, y: -$0.extent.minY)), to: m.size) }
-        }
         return m
+    }
+
+    /// Tiefe nur bei Bedarf, sie braucht das größere Modell
+    static func addDepth(_ m: inout AIMasks, image: CIImage) {
+        guard m.depth == nil, ModelKit.shared.available(.depth) else { return }
+        let img = Composer.origin(image)
+        m.depth = ModelKit.shared.depth(img).map { scaled($0.transformed(by: CGAffineTransform(translationX: -$0.extent.minX, y: -$0.extent.minY)), to: m.size) }
     }
 
     static func scaled(_ mask: CIImage, to size: CGSize) -> CIImage {

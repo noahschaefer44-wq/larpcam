@@ -100,6 +100,10 @@ final class EditorModel: ObservableObject {
             let sky = masks?.sky != nil, count = masks?.instances.count ?? 0
             DispatchQueue.main.async { self.hasSky = sky; self.instanceCount = count }
         }
+        if p.aiBlur > 0, masks?.depth == nil, var mk = masks {
+            AITools.addDepth(&mk, image: geo)
+            masks = mk
+        }
         return masks
     }
 

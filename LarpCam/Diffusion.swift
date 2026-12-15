@@ -73,6 +73,8 @@ final class Diffusion: NSObject, ObservableObject {
     /// Bild aus Prompt, optional auf einem Ausgangsfoto (Bild-zu-Bild)
     func generate(prompt: String, negative: String, start: UIImage?, strength: Float, steps: Int = 20) async -> URL? {
         guard let res = resources() else { state = .missing; return nil }
+        // Platz im Arbeitsspeicher schaffen, SD braucht ihn
+        ModelKit.shared.unload()
         state = .loading
         let startCG = start.flatMap { Diffusion.square512($0) }
         let result: CGImage? = await Task.detached(priority: .userInitiated) { () -> CGImage? in

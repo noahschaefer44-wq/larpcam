@@ -2,6 +2,8 @@ import SwiftUI
 
 @main
 struct LarpCamApp: App {
+    init() { ModelKit.shared.warmUp() }
+
     var body: some Scene {
         WindowGroup {
             RootView()
