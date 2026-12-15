@@ -159,7 +159,7 @@ final class CameraModel: NSObject, ObservableObject {
     }
 
     /// Auslöser: mit Selbstauslöser erst herunterzählen
-    func shutter() {
+    func trigger() {
         guard !busyCapture else { return }
         if countdown != nil { countdown = nil; return }
         guard timer > 0 else { capture(); return }

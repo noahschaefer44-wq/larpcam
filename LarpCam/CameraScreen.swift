@@ -513,7 +513,7 @@ struct CameraScreen: View {
             .accessibilityLabel("Bibliothek")
             .frame(maxWidth: .infinity, alignment: .leading)
 
-            Button { cam.shutter() } label: {
+            Button { cam.trigger() } label: {
                 ZStack {
                     Circle().stroke(cam.aligned ? Palette.acc : Palette.ink, lineWidth: 4)
                     if cam.autoShot > 0 {
