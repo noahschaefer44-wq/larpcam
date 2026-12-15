@@ -111,6 +111,16 @@ struct EditParams: Codable, Equatable {
     var motion: Double = 0
     var vignette: Double = 0
 
+    // KI-Bearbeitung (lokal)
+    var aiBlur: Double = 0
+    var background: BackgroundMode = .keep
+    var selected: [Int] = []
+    var sky: SkyPreset = .none
+    var strokes: [Stroke] = []
+    var style: StylePreset = .none
+    var sharpen: Double = 0
+    var upscale = false
+
     // Abschluss
     var frame: FrameStyle = .plain
     var dateStamp = false
@@ -142,4 +152,26 @@ enum ColorBand: Int, CaseIterable, Identifiable {
         ["Rot", "Orange", "Gelb", "Grün", "Türkis", "Blau", "Lila", "Magenta"][rawValue]
     }
     var center: Double { [0, 30, 60, 120, 180, 220, 270, 310][rawValue] }
+}
+
+enum BackgroundMode: String, Codable, CaseIterable, Identifiable {
+    case keep = "Original", white = "Weiß", black = "Schwarz", sand = "Sand", grey = "Grau"
+    var id: String { rawValue }
+}
+
+enum SkyPreset: String, Codable, CaseIterable, Identifiable {
+    case none = "Original", blue = "Blau", sunset = "Sonnenuntergang", golden = "Goldene Stunde", storm = "Gewitter", night = "Nacht"
+    var id: String { rawValue }
+}
+
+enum StylePreset: String, Codable, CaseIterable, Identifiable {
+    case none = "Ohne", comic = "Comic", pencil = "Bleistift", poster = "Poster", watercolor = "Aquarell",
+         halftone = "Raster", pixel = "Pixel", crystal = "Mosaik"
+    var id: String { rawValue }
+}
+
+/// Pinselstrich zum Entfernen, normalisiert im zugeschnittenen Bild
+struct Stroke: Codable, Equatable {
+    var points: [CGPoint]
+    var radius: Double
 }

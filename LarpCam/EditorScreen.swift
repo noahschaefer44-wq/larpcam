@@ -11,6 +11,12 @@ final class EditorModel: ObservableObject {
     @Published var analyzing = false
     @Published var lookThumbs: [FilmLook: UIImage] = [:]
     @Published var lutThumbs: [String: UIImage] = [:]
+    /// Rahmen in der Vorschau zeigen (aus, solange im KI-Tab getippt und gemalt wird)
+    @Published var showFrame = true { didSet { if showFrame != oldValue { render() } } }
+    @Published var hasSky = false
+    @Published var instanceCount = 0
+    private var masks: AIMasks?
+    private var masksKey = ""
     private var lutBase: CIImage?
     private var lutPending = Set<String>()
     @Published var aiCrop: CGRect?
@@ -77,6 +83,70 @@ final class EditorModel: ObservableObject {
         return autoFilters
     }
 
+    private func geoKey(_ p: EditParams) -> String { "\(p.aspect.rawValue)\(p.crop)\(p.straighten)\(p.keystone ?? 0)" }
+
+    private func needsMasks(_ p: EditParams) -> Bool {
+        p.background != .keep || p.aiBlur > 0 || p.sky != .none || !p.selected.isEmpty
+    }
+
+    /// KI-Masken für den aktuellen Ausschnitt, bei Bedarf berechnet (läuft auf `queue`)
+    func masksFor(_ p: EditParams, geo: CIImage, force: Bool = false) -> AIMasks? {
+        guard force || needsMasks(p) else { return nil }
+        let key = geoKey(p)
+        if key != masksKey || masks == nil {
+            masks = AITools.masks(for: geo)
+            masksKey = key
+            let sky = masks?.sky != nil, count = masks?.instances.count ?? 0
+            DispatchQueue.main.async { self.hasSky = sky; self.instanceCount = count }
+        }
+        return masks
+    }
+
+    /// Motiv unter dem Finger aus- oder abwählen
+    func toggleInstance(at point: CGPoint) {
+        let p0 = params
+        queue.async {
+            guard let proxy = self.proxy else { return }
+            let geo = Develop.geometry(proxy, p0)
+            guard let mk = self.masksFor(p0, geo: geo, force: true), let i = AITools.instance(at: point, in: mk) else { return }
+            DispatchQueue.main.async {
+                if let idx = self.params.selected.firstIndex(of: i) { self.params.selected.remove(at: idx) } else { self.params.selected.append(i) }
+            }
+        }
+    }
+
+    func prepareMasks() {
+        let p0 = params
+        queue.async {
+            guard let proxy = self.proxy else { return }
+            _ = self.masksFor(p0, geo: Develop.geometry(proxy, p0), force: true)
+        }
+    }
+
+    /// Ein von Image Playground erzeugtes Bild als neues Foto in der Bibliothek
+    func importGenerated(_ url: URL) {
+        guard let data = try? Data(contentsOf: url) else { return }
+        var p = EditParams()
+        p.info.device = "Image Playground"
+        let item = store.add(original: data, raw: false, processed: nil, params: p)
+        var copy = item
+        copy.analyzed = true
+        store.save(copy)
+    }
+
+    /// Ausgewähltes Motiv als PNG-Sticker
+    func sticker() async -> Data? {
+        let p = params
+        return await withCheckedContinuation { cont in
+            queue.async {
+                guard let proxy = self.proxy else { cont.resume(returning: nil); return }
+                let geo = Develop.geometry(proxy, p)
+                guard let mk = self.masksFor(p, geo: geo, force: true) else { cont.resume(returning: nil); return }
+                cont.resume(returning: AITools.sticker(geo, masks: mk, selected: p.selected))
+            }
+        }
+    }
+
     /// Vorschau neu entwickeln, entprellt
     func render() {
         renderTask?.cancel()
@@ -88,9 +158,12 @@ final class EditorModel: ObservableObject {
                 self.queue.async {
                     guard let proxy = self.proxy else { cont.resume(returning: nil); return }
                     let geo = Develop.geometry(proxy, p)
-                    let out = Develop.tone(geo, p, auto: self.filters(for: p, base: geo))
+                    let ai = AITools.apply(geo, p, masks: self.masksFor(p, geo: geo))
+                    let out = Develop.tone(ai, p, auto: self.filters(for: p, base: geo))
                     guard let cg = Composer.ctx.createCGImage(out, from: out.extent) else { cont.resume(returning: nil); return }
-                    cont.resume(returning: UIImage(cgImage: FrameComposer.compose(cg, p)))
+                    var q = p
+                    if !self.showFrame { q.frame = .plain; q.dateStamp = false }
+                    cont.resume(returning: UIImage(cgImage: FrameComposer.compose(cg, q)))
                 }
             }
             if !Task.isCancelled, let image {
@@ -179,9 +252,15 @@ final class EditorModel: ObservableObject {
         return await withCheckedContinuation { cont in
             queue.async {
                 guard let src = self.source else { cont.resume(returning: nil); return }
-                let geo = Develop.geometry(src, p)
+                var geo = Develop.geometry(src, p)
+                if p.upscale {
+                    geo = geo.applyingFilter("CILanczosScaleTransform", parameters: [kCIInputScaleKey: 2.0, kCIInputAspectRatioKey: 1.0])
+                }
                 let auto = p.auto ? geo.autoAdjustmentFilters(options: [.redEye: false]) : []
-                let out = Develop.tone(geo, p, auto: auto)
+                var proxyMasks: AIMasks?
+                if let proxy = self.proxy { proxyMasks = self.masksFor(p, geo: Develop.geometry(proxy, p)) }
+                let ai = AITools.apply(Composer.origin(geo), p, masks: proxyMasks)
+                let out = Develop.tone(ai, p, auto: auto)
                 guard let cg = Composer.ctx.createCGImage(out, from: out.extent, format: .RGBA8,
                                                           colorSpace: CGColorSpace(name: CGColorSpace.displayP3)) else {
                     cont.resume(returning: nil); return
@@ -204,11 +283,12 @@ final class EditorModel: ObservableObject {
 
 struct EditorScreen: View {
     enum Tab: String, CaseIterable, Identifiable {
-        case looks = "Looks", light = "Licht", color = "Farbe", effects = "Effekte", frame = "Rahmen", crop = "Zuschnitt"
+        case looks = "Looks", ai = "KI", light = "Licht", color = "Farbe", effects = "Effekte", frame = "Rahmen", crop = "Zuschnitt"
         var id: String { rawValue }
         var icon: String {
             switch self {
             case .looks: return "film"
+            case .ai: return "lasso"
             case .light: return "sun.max"
             case .color: return "paintpalette"
             case .effects: return "camera.filters"
@@ -224,6 +304,9 @@ struct EditorScreen: View {
     @State private var showOriginal = false
     @State private var saveState: String?
     @State private var shareURL: URL?
+    @State private var aiSub: AITool.Sub = .subject
+    @State private var brush: Double = 0.03
+    @State private var liveStroke: [CGPoint] = []
 
     init(item: LibraryItem, close: @escaping () -> Void) {
         self.close = close
@@ -236,32 +319,46 @@ struct EditorScreen: View {
                 .padding(.horizontal, 16)
                 .frame(height: 56)
 
-            ZStack {
-                if let img = showOriginal ? (m.original ?? m.preview) : m.preview {
-                    Image(uiImage: img)
-                        .resizable()
-                        .scaledToFit()
-                        .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
-                        .padding(.horizontal, 16)
-                } else {
-                    ProgressView().tint(Palette.ink)
-                }
-                if showOriginal {
-                    VStack {
+            GeometryReader { geo in
+                let img = showOriginal ? (m.original ?? m.preview) : m.preview
+                let rect = fitRect(img?.size, in: CGSize(width: geo.size.width - 32, height: geo.size.height)).offsetBy(dx: 16, dy: 0)
+                ZStack(alignment: .topLeading) {
+                    if let img {
+                        Image(uiImage: img)
+                            .resizable()
+                            .scaledToFit()
+                            .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                            .frame(width: rect.width, height: rect.height)
+                            .position(x: rect.midX, y: rect.midY)
+                    } else {
+                        ProgressView().tint(Palette.ink)
+                            .position(x: geo.size.width / 2, y: geo.size.height / 2)
+                    }
+                    if !liveStroke.isEmpty {
+                        Path { p in
+                            p.addLines(liveStroke.map { CGPoint(x: rect.minX + $0.x * rect.width, y: rect.minY + $0.y * rect.height) })
+                        }
+                        .stroke(Palette.acc.opacity(0.6), style: StrokeStyle(lineWidth: brush * 2 * rect.width, lineCap: .round, lineJoin: .round))
+                    }
+                    if showOriginal {
                         Text("Original")
                             .font(.system(size: 13, weight: .medium))
                             .foregroundStyle(Palette.ink)
                             .padding(.horizontal, 12)
                             .frame(height: 28)
                             .glass(Capsule())
-                        Spacer()
+                            .position(x: geo.size.width / 2, y: 22)
                     }
-                    .padding(.top, 8)
+                }
+                .contentShape(Rectangle())
+                .onLongPressGesture(minimumDuration: 0.12, maximumDistance: 40, perform: {}, onPressingChanged: { showOriginal = $0 })
+                .overlay {
+                    if tab == .ai && (aiSub == .remove || aiSub == .subject || aiSub == .background) {
+                        Color.clear.contentShape(Rectangle()).gesture(imageGesture(rect))
+                    }
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .contentShape(Rectangle())
-            .onLongPressGesture(minimumDuration: 0.12, maximumDistance: 40, perform: {}, onPressingChanged: { showOriginal = $0 })
 
             status
                 .frame(height: 44)
@@ -278,10 +375,38 @@ struct EditorScreen: View {
         .background(Palette.bg.ignoresSafeArea())
         .onAppear { m.load() }
         .onChange(of: m.params) { _, _ in m.render() }
+        .onChange(of: tab) { _, t in
+            m.showFrame = t != .ai
+            if t == .ai { m.prepareMasks() }
+        }
         .sheet(item: Binding(get: { shareURL.map { ShareItem(url: $0) } }, set: { shareURL = $0?.url })) { s in
             ActivityView(items: [s.url])
                 .presentationDetents([.medium, .large])
         }
+    }
+
+    private func fitRect(_ size: CGSize?, in box: CGSize) -> CGRect {
+        guard let size, size.width > 0, size.height > 0, box.width > 0, box.height > 0 else { return CGRect(origin: .zero, size: box) }
+        let k = min(box.width / size.width, box.height / size.height)
+        let w = size.width * k, h = size.height * k
+        return CGRect(x: (box.width - w) / 2, y: (box.height - h) / 2, width: w, height: h)
+    }
+
+    /// Im KI-Tab: Motive antippen oder Störendes übermalen. Sonst: gedrückt halten zeigt das Original.
+    private func imageGesture(_ rect: CGRect) -> AnyGesture<Void> {
+        func norm(_ p: CGPoint) -> CGPoint {
+            CGPoint(x: min(1, max(0, (p.x - rect.minX) / rect.width)), y: min(1, max(0, (p.y - rect.minY) / rect.height)))
+        }
+        if tab == .ai && aiSub == .remove {
+            return AnyGesture(DragGesture(minimumDistance: 0)
+                .onChanged { v in liveStroke.append(norm(v.location)) }
+                .onEnded { _ in
+                    if !liveStroke.isEmpty { m.params.strokes.append(Stroke(points: liveStroke, radius: brush)) }
+                    liveStroke = []
+                }
+                .map { _ in () })
+        }
+        return AnyGesture(SpatialTapGesture().onEnded { v in m.toggleInstance(at: norm(v.location)) }.map { _ in () })
     }
 
     // MARK: Kopf
@@ -402,6 +527,7 @@ struct EditorScreen: View {
     private var toolArea: some View {
         switch tab {
         case .looks: LooksTool(m: m)
+        case .ai: AITool(m: m, sub: $aiSub, brush: $brush)
         case .light: ParamTool(params: $m.params, items: ParamItem.light)
         case .color: ColorTool(params: $m.params)
         case .effects: ParamTool(params: $m.params, items: ParamItem.effects)
