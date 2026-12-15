@@ -134,7 +134,7 @@ final class LUTStore: ObservableObject {
         let n = LUTStore.size
         var out = [UInt8](repeating: 0, count: n * n * n * 3)
         if ext == "cube" {
-            guard let text = try? String(contentsOf: url, encoding: .utf8) ?? String(contentsOf: url, encoding: .isoLatin1) else { throw ImportError.unreadable }
+            guard let text = (try? String(contentsOf: url, encoding: .utf8)) ?? (try? String(contentsOf: url, encoding: .isoLatin1)) else { throw ImportError.unreadable }
             let (size, values, lo, hi) = try LUTStore.parseCube(text)
             LUTStore.resample(size: size, sample: { r, g, b in
                 let i = (b * size * size + g * size + r) * 3
