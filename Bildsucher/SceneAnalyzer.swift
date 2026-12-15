@@ -1,0 +1,146 @@
+import Vision
+import CoreImage
+import CoreGraphics
+
+/// Saliency-Karte von Vision (68 × 68), mit Integralbild für schnelle Flächensummen
+struct Heatmap {
+    let w: Int
+    let h: Int
+    private let integral: [Double]
+    private let total: Double
+
+    init?(_ pb: CVPixelBuffer) {
+        CVPixelBufferLockBaseAddress(pb, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(pb, .readOnly) }
+        guard CVPixelBufferGetPixelFormatType(pb) == kCVPixelFormatType_OneComponent32Float,
+              let base = CVPixelBufferGetBaseAddress(pb) else { return nil }
+        let w = CVPixelBufferGetWidth(pb), h = CVPixelBufferGetHeight(pb), rb = CVPixelBufferGetBytesPerRow(pb)
+        var ii = [Double](repeating: 0, count: (w + 1) * (h + 1))
+        for y in 0..<h {
+            let row = base.advanced(by: y * rb).assumingMemoryBound(to: Float.self)
+            var acc = 0.0
+            for x in 0..<w {
+                acc += Double(max(0, row[x]))
+                ii[(y + 1) * (w + 1) + x + 1] = ii[y * (w + 1) + x + 1] + acc
+            }
+        }
+        self.w = w
+        self.h = h
+        self.integral = ii
+        self.total = max(1e-6, ii[(h + 1) * (w + 1) - 1])
+    }
+
+    /// Anteil der Aufmerksamkeit innerhalb des Rechtecks (oben links normalisiert)
+    func mass(_ r: CGRect) -> Double {
+        let x0 = max(0, min(w, Int((r.minX * CGFloat(w)).rounded())))
+        let x1 = max(0, min(w, Int((r.maxX * CGFloat(w)).rounded())))
+        let y0 = max(0, min(h, Int((r.minY * CGFloat(h)).rounded())))
+        let y1 = max(0, min(h, Int((r.maxY * CGFloat(h)).rounded())))
+        let a = w + 1
+        let s = integral[y1 * a + x1] - integral[y0 * a + x1] - integral[y1 * a + x0] + integral[y0 * a + x0]
+        return s / total
+    }
+}
+
+struct SceneInfo {
+    enum Kind { case face, person, object }
+    var kind: Kind
+    var box: CGRect           // Motiv, oben links normalisiert
+    var point: CGPoint        // Blickpunkt des Motivs
+    var gaze: CGFloat         // −1 schaut nach links, +1 nach rechts, 0 frontal
+    var joints: [CGPoint]
+    var heat: Heatmap?
+    var symmetry: CGFloat     // 0 bis 1
+}
+
+/// Motiv-Erkennung mit Vision: Gesichter samt Blickrichtung, Personen, Körperpose,
+/// Aufmerksamkeits-Saliency und Bildsymmetrie
+enum SceneAnalyzer {
+    static func analyze(_ image: CIImage, pose: Bool) -> SceneInfo? {
+        let attention = VNGenerateAttentionBasedSaliencyImageRequest()
+        let faces = VNDetectFaceLandmarksRequest()
+        let humans = VNDetectHumanRectanglesRequest()
+        humans.upperBodyOnly = false
+        let handler = VNImageRequestHandler(ciImage: image, options: [:])
+        try? handler.perform([attention, faces, humans])
+
+        let sal = attention.results?.first
+        let heat = sal.flatMap { Heatmap($0.pixelBuffer) }
+        let symmetry = symmetryScore(image)
+
+        func flip(_ b: CGRect) -> CGRect {
+            CGRect(x: b.minX, y: 1 - b.maxY, width: b.width, height: b.height)
+        }
+        let people = (humans.results ?? []).filter { $0.confidence > 0.5 }.map { flip($0.boundingBox) }
+
+        var info: SceneInfo?
+
+        if let face = (faces.results ?? []).max(by: { area($0.boundingBox) < area($1.boundingBox) }),
+           area(face.boundingBox) > 0.002 {
+            let fb = flip(face.boundingBox)
+            var gaze: CGFloat = 0
+            if let nose = face.landmarks?.nose?.normalizedPoints, !nose.isEmpty {
+                let nx = nose.map { CGFloat($0.x) }.reduce(0, +) / CGFloat(nose.count)
+                let off = (nx - 0.5) * 6
+                gaze = abs(off) > 0.35 ? max(-1, min(1, off)) : 0
+            }
+            let center = CGPoint(x: fb.midX, y: fb.midY)
+            let body = people.first { $0.contains(center) }
+                ?? CGRect(x: fb.midX - fb.width * 1.4, y: fb.minY - fb.height * 0.3,
+                          width: fb.width * 2.8, height: fb.height * 3.6).intersection(Composer.full)
+            info = SceneInfo(kind: .face, box: body.union(fb),
+                             point: CGPoint(x: fb.midX, y: fb.minY + fb.height * 0.4),
+                             gaze: gaze, joints: [], heat: heat, symmetry: symmetry)
+        } else if let p = people.max(by: { area($0) < area($1) }), area(p) > 0.01 {
+            info = SceneInfo(kind: .person, box: p, point: CGPoint(x: p.midX, y: p.minY + p.height * 0.18),
+                             gaze: 0, joints: [], heat: heat, symmetry: symmetry)
+        } else if let objs = sal?.salientObjects, !objs.isEmpty {
+            let weight: (VNRectangleObservation) -> CGFloat = { CGFloat($0.confidence) * sqrt(area($0.boundingBox)) }
+            if let top = objs.max(by: { weight($0) < weight($1) }) {
+                let b = flip(top.boundingBox)
+                info = SceneInfo(kind: .object, box: b, point: CGPoint(x: b.midX, y: b.midY),
+                                 gaze: 0, joints: [], heat: heat, symmetry: symmetry)
+            }
+        }
+
+        if pose, var i = info, i.kind != .object {
+            let req = VNDetectHumanBodyPoseRequest()
+            try? handler.perform([req])
+            if let obs = req.results?.first, let pts = try? obs.recognizedPoints(.all) {
+                i.joints = pts.values.filter { $0.confidence > 0.3 }.map { CGPoint(x: $0.location.x, y: 1 - $0.location.y) }
+            }
+            info = i
+        }
+        return info
+    }
+
+    static func area(_ r: CGRect) -> CGFloat { r.width * r.height }
+
+    /// Spiegelsymmetrie links/rechts auf einem 24 × 24 Helligkeitsraster
+    static func symmetryScore(_ image: CIImage) -> CGFloat {
+        let n = 24
+        let e = image.extent
+        guard e.width > 0, e.height > 0 else { return 0 }
+        let small = image
+            .transformed(by: CGAffineTransform(translationX: -e.minX, y: -e.minY))
+            .transformed(by: CGAffineTransform(scaleX: CGFloat(n) / e.width, y: CGFloat(n) / e.height))
+        var px = [UInt8](repeating: 0, count: n * n * 4)
+        Composer.ctx.render(small, toBitmap: &px, rowBytes: n * 4,
+                            bounds: CGRect(x: 0, y: 0, width: n, height: n), format: .RGBA8, colorSpace: nil)
+        var l = [Float](repeating: 0, count: n * n)
+        var mean: Float = 0
+        for i in 0..<(n * n) {
+            l[i] = 0.299 * Float(px[i * 4]) + 0.587 * Float(px[i * 4 + 1]) + 0.114 * Float(px[i * 4 + 2])
+            mean += l[i]
+        }
+        mean /= Float(n * n)
+        var diff: Float = 0, spread: Float = 0
+        for y in 0..<n {
+            for x in 0..<n {
+                diff += abs(l[y * n + x] - l[y * n + (n - 1 - x)])
+                spread += abs(l[y * n + x] - mean)
+            }
+        }
+        return CGFloat(max(0, min(1, 1 - diff / max(1, spread * 2))))
+    }
+}
