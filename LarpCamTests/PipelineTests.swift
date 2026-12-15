@@ -166,6 +166,10 @@ final class LaMaProbe: XCTestCase {
         let d = m.modelDescription
         for (k, v) in d.inputDescriptionsByName { print("PROBE in", k, v.multiArrayConstraint?.shape ?? [], v.type.rawValue) }
         for (k, v) in d.outputDescriptionsByName { print("PROBE out", k, v.multiArrayConstraint?.shape ?? [], v.type.rawValue) }
+        guard d.inputDescriptionsByName["image"]?.multiArrayConstraint != nil, d.inputDescriptionsByName["mask"] != nil else {
+            print("PROBE anderes Format, nur Gesamtweg")
+            return
+        }
         let fi = try XCTUnwrap(ModelKit.feature(d.inputDescriptionsByName["image"]!, input, gray: false))
         for scale in [1.0, 255.0] {
             let fm = try XCTUnwrap(ModelKit.feature(d.inputDescriptionsByName["mask"]!, maskImg, gray: true))

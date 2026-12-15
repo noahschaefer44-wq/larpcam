@@ -8,8 +8,8 @@ TMP = "/tmp/larpcam-models"
 
 SOURCES = {
     "LaMa": [
-        ("Dadm-n/lama-dilated-coreml", None),
         ("mlboydaisuke/coreml-zoo", ["lama/*"]),
+        ("Dadm-n/lama-dilated-coreml", None),
     ],
     "ESRGAN": [
         ("mlboydaisuke/Real-ESRGAN-x4-CoreML", None),
