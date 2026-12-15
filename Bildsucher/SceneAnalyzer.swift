@@ -49,6 +49,7 @@ struct SceneInfo {
     var point: CGPoint        // Blickpunkt des Motivs
     var gaze: CGFloat         // −1 schaut nach links, +1 nach rechts, 0 frontal
     var joints: [CGPoint]
+    var named: [String: CGPoint] = [:]
     var heat: Heatmap?
     var symmetry: CGFloat     // 0 bis 1
 }
@@ -108,6 +109,17 @@ enum SceneAnalyzer {
             try? handler.perform([req])
             if let obs = req.results?.first, let pts = try? obs.recognizedPoints(.all) {
                 i.joints = pts.values.filter { $0.confidence > 0.3 }.map { CGPoint(x: $0.location.x, y: 1 - $0.location.y) }
+                let keys: [(VNHumanBodyPoseObservation.JointName, String)] = [
+                    (.nose, "nose"), (.neck, "neck"),
+                    (.leftShoulder, "LS"), (.rightShoulder, "RS"), (.leftElbow, "LE"), (.rightElbow, "RE"),
+                    (.leftWrist, "LW"), (.rightWrist, "RW"), (.leftHip, "LH"), (.rightHip, "RH"),
+                    (.leftKnee, "LK"), (.rightKnee, "RK"), (.leftAnkle, "LA"), (.rightAnkle, "RA")
+                ]
+                for (jn, key) in keys {
+                    if let pt = pts[jn], pt.confidence > 0.3 {
+                        i.named[key] = CGPoint(x: pt.location.x, y: 1 - pt.location.y)
+                    }
+                }
             }
             info = i
         }

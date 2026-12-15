@@ -4,42 +4,41 @@ import CoreMotion
 import Vision
 import SwiftUI
 
-/// Daten zum Moment der Aufnahme, die der Editor braucht
-struct EditJob: Identifiable {
-    let id = UUID()
-    let image: CIImage
-    let meta: CaptureMeta
-}
-
-struct CaptureMeta {
-    var pitch: Double?        // Grad, positiv = Kamera nach oben gekippt
-    var fov: Double?          // vertikaler Bildwinkel in Grad bei Zoom 1
-    var zoomFactor: Double = 1
-    var look: Look = .natural
-}
-
 final class CameraModel: NSObject, ObservableObject {
+    enum Mode: String, CaseIterable, Identifiable {
+        case auto = "Auto", frame = "Rahmen", pose = "Pose"
+        var id: String { rawValue }
+    }
     enum Param: String, CaseIterable, Identifiable {
-        case iso = "ISO", shutter = "Zeit", ev = "EV", focus = "Fokus"
+        case ev = "Belichtung", iso = "ISO", shutter = "Zeit", focus = "Fokus", look = "Look"
         var id: String { rawValue }
     }
 
     let session = AVCaptureSession()
     let renderer: ViewfinderRenderer?
+    let library = LibraryStore.shared
 
     // Sucher
+    @Published var mode: Mode = .auto
+    @Published var aspect: AspectRatio = .r3x4
     @Published var plan: Plan?
-    @Published var kind: SceneInfo.Kind?
+    @Published var userFrame: CGRect?
+    @Published var personBox: CGRect?
+    @Published var pose: Pose? = PoseLibrary.all.first
+    @Published var poseResult: PoseMatcher.Result?
     @Published var advice = ExposureAdvice()
     @Published var liveScore: Float?
     @Published var roll: Double = 0
     @Published var pitch: Double = 0
     @Published var flat = false
+    @Published var aligned = false
     @Published var denied = false
-    @Published var job: EditJob?
-    @Published var look: Look = .natural
+    @Published var look: FilmLook = .natural
+    @Published var job: LibraryItem?
+    @Published var busyCapture = false
 
     // Hardware
+    @Published var front = false
     @Published var lenses: [CGFloat] = [1, 2]
     @Published var zoom: CGFloat = 1
     @Published var manual = false
@@ -50,31 +49,44 @@ final class CameraModel: NSObject, ObservableObject {
     @Published var isoRange: ClosedRange<Float> = 32...3200
     @Published var shutterRange: ClosedRange<Double> = (1.0 / 8000)...(1.0 / 4)
     @Published var flash: AVCaptureDevice.FlashMode = .off
-    @Published var applied = false
+    @Published var rawSupported = false
+    @Published var raw = false
 
     private let photoOut = AVCapturePhotoOutput()
     private let videoOut = AVCaptureVideoDataOutput()
-    private let sessionQ = DispatchQueue(label: "bildsucher.session")
+    private let sessionQ = DispatchQueue(label: "bildsucher.session", qos: .userInitiated)
     private let videoQ = DispatchQueue(label: "bildsucher.video", qos: .userInteractive)
-    private let analysisQ = DispatchQueue(label: "bildsucher.analysis", qos: .userInitiated)
+    private let analysisQ = DispatchQueue(label: "bildsucher.analysis", qos: .utility)
     private let motion = CMMotionManager()
     private var device: AVCaptureDevice?
+    private var input: AVCaptureDeviceInput?
     private var baseZoom: CGFloat = 1
     private var configured = false
 
     // nur auf videoQ
     private var inFlight = false
     private var lastSubmit = 0.0
-    // Analyse-Zustand (nur auf analysisQ)
+
+    // nur auf analysisQ
     private var lastAnalysis = CACurrentMediaTime()
     private var lastDetect = 0.0
     private var lastScore = 0.0
     private var scoring = false
     private var scene: SceneInfo?
     private var rawCrop: CGRect?
+    private var frameRect: CGRect?
     private var filter = PlanFilter()
     private let sequence = VNSequenceRequestHandler()
     private var tracker: VNTrackObjectRequest?
+    private var trackingFrame = false
+    private var vis = Composer.full
+    private var wantedFrame: CGRect??
+    private var currentPose: Pose?
+
+    // Aufnahme
+    private var rawData: Data?
+    private var processedData: Data?
+    private var pendingMeta: (EditParams, Date)?
 
     override init() {
         renderer = MTLCreateSystemDefaultDevice().flatMap { ViewfinderRenderer(device: $0) }
@@ -96,6 +108,8 @@ final class CameraModel: NSObject, ObservableObject {
             denied = true
         }
         startMotion()
+        setAspect(aspect)
+        setPose(pose)
     }
 
     func stop() {
@@ -108,64 +122,130 @@ final class CameraModel: NSObject, ObservableObject {
             if !self.configured {
                 self.session.beginConfiguration()
                 self.session.sessionPreset = .photo
-                let types: [AVCaptureDevice.DeviceType] = [.builtInTripleCamera, .builtInDualWideCamera, .builtInDualCamera, .builtInWideAngleCamera]
-                let found = AVCaptureDevice.DiscoverySession(deviceTypes: types, mediaType: .video, position: .back).devices.first
-                guard let d = found,
-                      let input = try? AVCaptureDeviceInput(device: d),
-                      self.session.canAddInput(input) else {
-                    self.session.commitConfiguration()
-                    return
-                }
-                self.session.addInput(input)
-                self.device = d
+                self.attachDevice(front: false)
                 if self.session.canAddOutput(self.photoOut) { self.session.addOutput(self.photoOut) }
+                self.photoOut.maxPhotoQualityPrioritization = .quality
                 self.videoOut.alwaysDiscardsLateVideoFrames = true
                 self.videoOut.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarFullRange]
                 self.videoOut.setSampleBufferDelegate(self, queue: self.videoQ)
                 if self.session.canAddOutput(self.videoOut) { self.session.addOutput(self.videoOut) }
-                if let c = self.videoOut.connection(with: .video), c.isVideoRotationAngleSupported(90) {
-                    c.videoRotationAngle = 90
-                }
+                self.orientConnections()
                 self.session.commitConfiguration()
-                self.setupLenses(d)
+                self.afterDeviceChange()
                 self.configured = true
             }
             self.session.startRunning()
         }
     }
 
-    /// Physische Objektive: 0,5× Ultraweitwinkel, 1× Hauptkamera, 2× Ausschnitt, Tele
-    private func setupLenses(_ d: AVCaptureDevice) {
+    private func attachDevice(front: Bool) {
+        if let i = input { session.removeInput(i) }
+        let types: [AVCaptureDevice.DeviceType] = front
+            ? [.builtInTrueDepthCamera, .builtInWideAngleCamera]
+            : [.builtInTripleCamera, .builtInDualWideCamera, .builtInDualCamera, .builtInWideAngleCamera]
+        let found = AVCaptureDevice.DiscoverySession(deviceTypes: types, mediaType: .video, position: front ? .front : .back).devices.first
+        guard let d = found, let i = try? AVCaptureDeviceInput(device: d), session.canAddInput(i) else { return }
+        session.addInput(i)
+        input = i
+        device = d
+    }
+
+    private func orientConnections() {
+        for c in [videoOut.connection(with: .video), photoOut.connection(with: .video)].compactMap({ $0 }) {
+            if c.isVideoRotationAngleSupported(90) { c.videoRotationAngle = 90 }
+            if c.isVideoMirroringSupported {
+                c.automaticallyAdjustsVideoMirroring = false
+                c.isVideoMirrored = device?.position == .front
+            }
+        }
+    }
+
+    /// Objektive: 0,5× Ultraweitwinkel, 1× Hauptkamera, 2× Ausschnitt, Tele
+    private func afterDeviceChange() {
+        guard let d = device else { return }
         let sw = d.virtualDeviceSwitchOverVideoZoomFactors.map { CGFloat(truncating: $0) }
         let hasUltra = d.constituentDevices.contains { $0.deviceType == .builtInUltraWideCamera }
         baseZoom = hasUltra ? (sw.first ?? 1) : 1
-        var list: [CGFloat] = hasUltra ? [0.5, 1, 2] : [1, 2]
+        var list: [CGFloat] = d.position == .front ? [1] : (hasUltra ? [0.5, 1, 2] : [1, 2])
         for f in sw.dropFirst(hasUltra ? 1 : 0) { list.append(f / baseZoom) }
         list = Array(Set(list.map { ($0 * 10).rounded() / 10 })).sorted()
-        let fmt = d.activeFormat
         if (try? d.lockForConfiguration()) != nil {
             d.videoZoomFactor = baseZoom
             d.unlockForConfiguration()
         }
+        let fmt = d.activeFormat
+        let proraw = photoOut.isAppleProRAWSupported
+        photoOut.isAppleProRAWEnabled = proraw && raw
+        let isFront = d.position == .front
         DispatchQueue.main.async {
             self.lenses = list
             self.zoom = 1
+            self.front = isFront
+            self.rawSupported = proraw
+            if !proraw { self.raw = false }
             self.isoRange = fmt.minISO...fmt.maxISO
             self.shutterRange = max(fmt.minExposureDuration.seconds, 1.0 / 8000)...min(fmt.maxExposureDuration.seconds, 0.5)
         }
     }
 
+    func switchCamera() {
+        let toFront = !front
+        clearFrame()
+        sessionQ.async {
+            self.session.beginConfiguration()
+            self.attachDevice(front: toFront)
+            self.orientConnections()
+            self.session.commitConfiguration()
+            self.afterDeviceChange()
+        }
+    }
+
+    func toggleRAW() {
+        guard rawSupported else { return }
+        raw.toggle()
+        let on = raw
+        sessionQ.async { self.photoOut.isAppleProRAWEnabled = on && self.photoOut.isAppleProRAWSupported }
+    }
+
+    func setAspect(_ a: AspectRatio) {
+        aspect = a
+        let v = a.visible(in: 3.0 / 4.0)
+        clearFrame()
+        analysisQ.async { self.vis = v; self.filter.reset() }
+    }
+
+    func setPose(_ p: Pose?) {
+        pose = p
+        poseResult = nil
+        analysisQ.async { self.currentPose = p }
+    }
+
     private func startMotion() {
         guard motion.isDeviceMotionAvailable else { return }
-        motion.deviceMotionUpdateInterval = 1.0 / 30
+        motion.deviceMotionUpdateInterval = 1.0 / 60
         motion.startDeviceMotionUpdates(to: .main) { [weak self] m, _ in
             guard let self, let g = m?.gravity else { return }
             self.flat = abs(g.z) > 0.8
             let r = atan2(g.x, -g.y) * 180 / .pi
             let p = atan2(g.z, -g.y) * 180 / .pi
-            self.roll += (r - self.roll) * 0.3
-            self.pitch += (p - self.pitch) * 0.3
+            self.roll += (r - self.roll) * 0.25
+            self.pitch += (p - self.pitch) * 0.25
+            self.updateAligned()
         }
+    }
+
+    // MARK: Eigener Rahmen
+
+    /// Rahmen im Sucher setzen (normalisiert im sichtbaren Bereich). Wird danach verfolgt.
+    func setFrame(_ r: CGRect) {
+        userFrame = r
+        plan = CropEngine.plan(r, subject: CGPoint(x: r.midX, y: r.midY))
+        analysisQ.async { self.wantedFrame = .some(r) }
+    }
+
+    func clearFrame() {
+        userFrame = nil
+        analysisQ.async { self.wantedFrame = .some(nil) }
     }
 
     // MARK: Objektiv und Zoom
@@ -179,6 +259,12 @@ final class CameraModel: NSObject, ObservableObject {
             d.unlockForConfiguration()
             DispatchQueue.main.async { self.zoom = f / self.baseZoom }
         }
+    }
+
+    /// Nächstes echtes Objektiv zur Zielvergrößerung, falls es nah genug liegt
+    func lens(near target: CGFloat) -> CGFloat? {
+        guard let best = lenses.min(by: { abs($0 - target) < abs($1 - target) }) else { return nil }
+        return abs(best - target) / max(0.1, target) < 0.15 && abs(best - zoom) > 0.05 ? best : nil
     }
 
     // MARK: Manuelle Steuerung
@@ -205,12 +291,41 @@ final class CameraModel: NSObject, ObservableObject {
         }
     }
 
+    /// EV-Empfehlung mit einem Tipp übernehmen
+    func applyAdvice() {
+        setBias(max(-2, min(2, bias + advice.ev)))
+        if advice.flash && photoOut.supportedFlashModes.contains(.auto) { flash = .auto }
+    }
+
     func setFocus(_ v: Float) {
         guard let d = device, d.isFocusModeSupported(.locked) else { return }
         focus = v; manual = true
         sessionQ.async {
             guard (try? d.lockForConfiguration()) != nil else { return }
             d.setFocusModeLocked(lensPosition: v, completionHandler: nil)
+            d.unlockForConfiguration()
+        }
+    }
+
+    /// Fokus und Belichtung auf einen Punkt im Sucher (normalisiert im sichtbaren Bereich)
+    func focusTap(at p: CGPoint) {
+        guard let d = device else { return }
+        let v = aspect.visible(in: 3.0 / 4.0)
+        var fx = v.minX + p.x * v.width
+        let fy = v.minY + p.y * v.height
+        if front { fx = 1 - fx }
+        let poi = CGPoint(x: fy, y: 1 - fx)
+        manual = false
+        sessionQ.async {
+            guard (try? d.lockForConfiguration()) != nil else { return }
+            if d.isFocusPointOfInterestSupported, d.isFocusModeSupported(.continuousAutoFocus) {
+                d.focusPointOfInterest = poi
+                d.focusMode = .continuousAutoFocus
+            }
+            if d.isExposurePointOfInterestSupported, d.isExposureModeSupported(.continuousAutoExposure) {
+                d.exposurePointOfInterest = poi
+                d.exposureMode = .continuousAutoExposure
+            }
             d.unlockForConfiguration()
         }
     }
@@ -232,16 +347,14 @@ final class CameraModel: NSObject, ObservableObject {
         let modes = photoOut.supportedFlashModes
         let order: [AVCaptureDevice.FlashMode] = [.off, .auto, .on]
         var i = (order.firstIndex(of: flash) ?? 0) + 1
-        while i < order.count + 3 {
+        while i < order.count * 2 {
             let m = order[i % order.count]
-            if modes.contains(m) || m == .off { flash = m; return }
+            if m == .off || modes.contains(m) { flash = m; return }
             i += 1
         }
     }
 
-    // MARK: Automatisch einstellen
-
-    /// Setzt Zoom (inklusive Objektivwechsel), Fokus, Belichtung und Blitz nach dem Vorschlag
+    /// Setzt Zoom samt Objektiv, Fokus, Belichtung und Blitz nach dem Vorschlag
     func applySettings() {
         guard let d = device else { return }
         let p = plan, a = advice
@@ -254,124 +367,162 @@ final class CameraModel: NSObject, ObservableObject {
                 let maxZoom = min(d.maxAvailableVideoZoomFactor, self.baseZoom * 10)
                 target = min(max(d.videoZoomFactor * p.zoom, d.minAvailableVideoZoomFactor), maxZoom)
                 d.ramp(toVideoZoomFactor: target, withRate: 6)
-                // Sensor-Koordinaten liegen quer: Hochformat (x, y) → (y, 1 − x)
-                let poi = CGPoint(x: p.subject.y, y: 1 - p.subject.x)
-                if d.isFocusPointOfInterestSupported, d.isFocusModeSupported(.continuousAutoFocus) {
-                    d.focusPointOfInterest = poi
-                    d.focusMode = .continuousAutoFocus
-                }
-                if d.isExposurePointOfInterestSupported, d.isExposureModeSupported(.continuousAutoExposure) {
-                    d.exposurePointOfInterest = poi
-                    d.exposureMode = .continuousAutoExposure
-                }
-            } else if d.isExposureModeSupported(.continuousAutoExposure) {
-                d.exposureMode = .continuousAutoExposure
             }
+            if d.isExposureModeSupported(.continuousAutoExposure) { d.exposureMode = .continuousAutoExposure }
             let nb = min(max(d.exposureTargetBias + a.ev, max(-2, d.minExposureTargetBias)), min(2, d.maxExposureTargetBias))
             d.setExposureTargetBias(nb, completionHandler: nil)
             d.unlockForConfiguration()
             DispatchQueue.main.async {
                 self.zoom = target / self.baseZoom
                 self.bias = nb
-                self.applied = true
             }
         }
     }
 
-    func resetSettings() {
-        setAuto()
-        selectLens(1)
-        flash = .off
-        applied = false
-        guard let d = device else { return }
-        sessionQ.async {
-            guard (try? d.lockForConfiguration()) != nil else { return }
-            if d.isFocusPointOfInterestSupported { d.focusPointOfInterest = CGPoint(x: 0.5, y: 0.5) }
-            if d.isExposurePointOfInterestSupported { d.exposurePointOfInterest = CGPoint(x: 0.5, y: 0.5) }
-            d.unlockForConfiguration()
+    // MARK: Ausrichtung mit Hysterese
+
+    /// Wie nah der Sucher am Vorschlag ist, 0 bis 1
+    var alignScore: Double {
+        var s = 1.0
+        if let p = plan {
+            let d = hypot(Double(p.crop.midX - 0.5), Double(p.crop.midY - 0.5))
+            s -= d * 5
+            s -= max(0, Double(p.zoom) - 1) * 1.2
         }
+        if !flat { s -= max(0, abs(roll) - 1) * 0.08 }
+        if mode == .pose {
+            s = min(s, poseResult?.score ?? 0)
+        }
+        return max(0, min(1, s))
+    }
+
+    private func updateAligned() {
+        let s = alignScore
+        let ready = plan != nil || mode == .pose
+        if !aligned && ready && s >= 0.85 { aligned = true }
+        else if aligned && (s < 0.78 || !ready) { aligned = false }
     }
 
     // MARK: Auslösen
 
     func capture() {
+        guard !busyCapture else { return }
+        busyCapture = true
         let mode = flash
+        let useRaw = raw
+        var params = EditParams()
+        params.aspect = aspect
+        params.apply(look)
+        if !flat, abs(pitch) >= 1.5, abs(pitch) <= 20, !front { params.keystone = pitch }
+        if let d = device {
+            params.fov = Double(d.activeFormat.videoFieldOfView)
+            params.zoomFactor = Double(d.videoZoomFactor)
+        }
+        let date = Date()
         sessionQ.async {
-            let settings = AVCapturePhotoSettings()
-            if self.photoOut.supportedFlashModes.contains(mode) { settings.flashMode = mode }
-            if let c = self.photoOut.connection(with: .video), c.isVideoRotationAngleSupported(90) {
-                c.videoRotationAngle = 90
+            self.rawData = nil
+            self.processedData = nil
+            self.pendingMeta = (params, date)
+            var settings = AVCapturePhotoSettings()
+            if useRaw, self.photoOut.isAppleProRAWEnabled,
+               let fmt = self.photoOut.availableRawPhotoPixelFormatTypes.first(where: { AVCapturePhotoOutput.isAppleProRAWPixelFormat($0) }) {
+                let processed: [String: Any]? = self.photoOut.availablePhotoCodecTypes.contains(.hevc) ? [AVVideoCodecKey: AVVideoCodecType.hevc] : nil
+                settings = AVCapturePhotoSettings(rawPixelFormatType: fmt, processedFormat: processed)
+            } else if self.photoOut.availablePhotoCodecTypes.contains(.hevc) {
+                settings = AVCapturePhotoSettings(format: [AVVideoCodecKey: AVVideoCodecType.hevc])
             }
+            if self.photoOut.supportedFlashModes.contains(mode) { settings.flashMode = mode }
+            settings.photoQualityPrioritization = .balanced
+            self.orientConnections()
             self.photoOut.capturePhoto(with: settings, delegate: self)
         }
     }
 
-    private func meta() -> CaptureMeta {
-        var m = CaptureMeta()
-        if !flat { m.pitch = pitch }
-        if let d = device {
-            m.fov = Double(d.activeFormat.videoFieldOfView)
-            m.zoomFactor = Double(d.videoZoomFactor)
-        }
-        m.look = look
-        return m
-    }
-
     // MARK: Analyse (Hintergrund, gedrosselt)
+
+    private func toFull(_ r: CGRect) -> CGRect {
+        CGRect(x: vis.minX + r.minX * vis.width, y: vis.minY + r.minY * vis.height, width: r.width * vis.width, height: r.height * vis.height)
+    }
+    private func toVis(_ r: CGRect) -> CGRect {
+        CGRect(x: (r.minX - vis.minX) / vis.width, y: (r.minY - vis.minY) / vis.height, width: r.width / vis.width, height: r.height / vis.height)
+    }
 
     private func analyze(_ pb: CVPixelBuffer) {
         let now = CACurrentMediaTime()
         let dt = min(0.5, now - lastAnalysis)
         lastAnalysis = now
         let thermal = ProcessInfo.processInfo.thermalState
-        let detectEvery = thermal == .serious || thermal == .critical ? 0.6 : 0.2
+        let detectEvery = thermal == .serious || thermal == .critical ? 0.6 : 0.25
 
-        let image = CIImage(cvPixelBuffer: pb)
-        if tracker == nil || now - lastDetect > detectEvery {
-            lastDetect = now
-            let small = Composer.downscaled(image, maxSide: 480)
-            if let info = SceneAnalyzer.analyze(small, pose: true) {
-                scene = info
-                rawCrop = CropEngine.ranked(info, limit: 1).first ?? Composer.full
-                startTracker(info.box)
-            } else {
-                scene = nil
-                rawCrop = nil
-                tracker = nil
-            }
-        } else if let tb = track(pb), var info = scene {
-            // Zwischen den Erkennungen folgt der Rahmen dem verfolgten Motiv
-            let dx = tb.midX - info.box.midX, dy = tb.midY - info.box.midY
-            info.box = tb
-            info.point = CGPoint(x: info.point.x + dx, y: info.point.y + dy)
-            info.joints = info.joints.map { CGPoint(x: $0.x + dx, y: $0.y + dy) }
-            scene = info
-            if let c = rawCrop { rawCrop = CropEngine.clamp(c.offsetBy(dx: dx, dy: dy)) }
+        if let w = wantedFrame {
+            wantedFrame = nil
+            frameRect = w
+            filter.reset()
+            if let r = w { startTracker(toFull(r)); trackingFrame = true } else { tracker = nil; trackingFrame = false }
         }
 
-        let adv = ExposureMeter.measure(pb, subject: scene?.box)
+        let image = CIImage(cvPixelBuffer: pb)
+        let visImage = Composer.crop(image, vis)
+
+        if now - lastDetect > detectEvery || (tracker == nil && frameRect == nil) {
+            lastDetect = now
+            let small = Composer.downscaled(visImage, maxSide: 480)
+            scene = SceneAnalyzer.analyze(small, pose: true)
+            if frameRect == nil {
+                if let info = scene {
+                    rawCrop = CropEngine.ranked(info, limit: 1).first ?? Composer.full
+                    startTracker(toFull(info.box))
+                    trackingFrame = false
+                } else {
+                    rawCrop = nil
+                    tracker = nil
+                }
+            }
+        } else if let tb = track(pb) {
+            let vb = toVis(tb)
+            if trackingFrame, let f = frameRect {
+                let moved = CGRect(x: vb.midX - f.width / 2, y: vb.midY - f.height / 2, width: f.width, height: f.height)
+                frameRect = moved
+            } else if var info = scene {
+                let dx = vb.midX - info.box.midX, dy = vb.midY - info.box.midY
+                info.box = vb
+                info.point = CGPoint(x: info.point.x + dx, y: info.point.y + dy)
+                info.named = info.named.mapValues { CGPoint(x: $0.x + dx, y: $0.y + dy) }
+                scene = info
+                if let c = rawCrop { rawCrop = CropEngine.clamp(c.offsetBy(dx: dx, dy: dy)) }
+            }
+        }
+
+        let adv = ExposureMeter.measure(pb, subject: scene.map { toFull($0.box) })
         var smoothed: Plan?
-        if let c = rawCrop, let s = scene {
-            smoothed = filter.update(CropEngine.plan(c, subject: s.point), dt: max(0.016, dt))
+        if let f = frameRect {
+            smoothed = filter.update(CropEngine.plan(f, subject: CGPoint(x: f.midX, y: f.midY)), dt: max(0.016, dt), clampCrop: false)
+        } else if let c = rawCrop, let s = scene {
+            smoothed = filter.update(CropEngine.plan(c, subject: s.point), dt: max(0.016, dt), clampCrop: true)
         } else {
             filter.reset()
         }
+        let personBox = scene.flatMap { $0.kind == .object ? nil : $0.box }
+        let poseRes = currentPose.flatMap { p in scene.flatMap { PoseMatcher.match(p, live: $0.named) } }
+        let currentFrame = frameRect
 
         let d = device
-        let kind = scene?.kind
         DispatchQueue.main.async {
             self.plan = smoothed
-            self.kind = kind
+            if self.userFrame != nil, let f = currentFrame { self.userFrame = f }
+            self.personBox = personBox
+            if self.mode == .pose { self.poseResult = poseRes }
             if adv != self.advice { self.advice = adv }
             if let d, !self.manual {
                 self.iso = d.iso
                 self.shutter = d.exposureDuration.seconds
             }
+            self.updateAligned()
         }
 
-        // Die Ästhetik-KI bewertet das Sucherbild etwa einmal pro Sekunde
+        // Ästhetik-Bewertung des Sucherbilds etwa einmal pro Sekunde
         if !scoring, now - lastScore > 1 {
-            let small = Composer.downscaled(image, maxSide: 512)
+            let small = Composer.downscaled(visImage, maxSide: 512)
             if let cg = Composer.ctx.createCGImage(small, from: small.extent) {
                 lastScore = now
                 scoring = true
@@ -384,8 +535,9 @@ final class CameraModel: NSObject, ObservableObject {
         }
     }
 
-    private func startTracker(_ box: CGRect) {
-        guard box.width * box.height < 0.6 else { tracker = nil; return }
+    private func startTracker(_ full: CGRect) {
+        let box = full.intersection(Composer.full)
+        guard !box.isNull, box.width * box.height < 0.7, box.width > 0.02 else { tracker = nil; return }
         let vb = CGRect(x: box.minX, y: 1 - box.maxY, width: box.width, height: box.height)
         let req = VNTrackObjectRequest(detectedObjectObservation: VNDetectedObjectObservation(boundingBox: vb))
         req.trackingLevel = .fast
@@ -408,10 +560,10 @@ final class CameraModel: NSObject, ObservableObject {
 extension CameraModel: AVCaptureVideoDataOutputSampleBufferDelegate {
     func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
         guard let pb = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
-        // Sucher bekommt jeden Frame, die KI höchstens 15 pro Sekunde
+        // Der Sucher bekommt jeden Frame, die KI höchstens 12 pro Sekunde
         renderer?.push(CIImage(cvPixelBuffer: pb))
         let now = CACurrentMediaTime()
-        guard !inFlight, now - lastSubmit >= 1.0 / 15 else { return }
+        guard !inFlight, now - lastSubmit >= 1.0 / 12 else { return }
         inFlight = true
         lastSubmit = now
         analysisQ.async {
@@ -423,8 +575,27 @@ extension CameraModel: AVCaptureVideoDataOutputSampleBufferDelegate {
 
 extension CameraModel: AVCapturePhotoCaptureDelegate {
     func photoOutput(_ output: AVCapturePhotoOutput, didFinishProcessingPhoto photo: AVCapturePhoto, error: Error?) {
-        guard let data = photo.fileDataRepresentation(),
-              let img = CIImage(data: data, options: [.applyOrientationProperty: true]) else { return }
-        DispatchQueue.main.async { self.job = EditJob(image: img, meta: self.meta()) }
+        guard let data = photo.fileDataRepresentation() else { return }
+        if photo.isRawPhoto { rawData = data } else { processedData = data }
+    }
+
+    func photoOutput(_ output: AVCapturePhotoOutput, didFinishCaptureFor resolvedSettings: AVCaptureResolvedPhotoSettings, error: Error?) {
+        let rawD = rawData, proc = processedData
+        guard let meta = pendingMeta, let original = rawD ?? proc else {
+            DispatchQueue.main.async { self.busyCapture = false }
+            return
+        }
+        var params = meta.0
+        let date = meta.1
+        if let p = proc, let img = CIImage(data: p) {
+            params.info = ShotInfo(properties: img.properties, date: date)
+        } else {
+            params.info.date = date
+        }
+        DispatchQueue.main.async {
+            let item = self.library.add(original: original, raw: rawD != nil, processed: rawD != nil ? proc : nil, params: params)
+            self.busyCapture = false
+            self.job = item
+        }
     }
 }

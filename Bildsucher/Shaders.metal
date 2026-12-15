@@ -1,7 +1,7 @@
 #include <metal_stdlib>
 using namespace metal;
 
-// Muss zu OverlayUniforms in Viewfinder.swift passen (64 Byte)
+// Muss zu OverlayUniforms in Viewfinder.swift passen (64 Byte, aligned endet bei 60)
 struct OverlayUniforms {
     float4 crop;      // x, y, w, h normalisiert, oben links
     float2 subject;
@@ -11,6 +11,7 @@ struct OverlayUniforms {
     float hasPlan;
     float scale;      // Pixel pro Punkt
     float level;      // 1 = Wasserwaage zeigen
+    float aligned;    // 1 = Sweet Spot erreicht
 };
 
 struct VOut {
@@ -44,7 +45,7 @@ static float4 over(float4 dst, float3 rgb, float a) {
 
 fragment float4 overlayFragment(VOut in [[stage_in]], constant OverlayUniforms& u [[buffer(0)]]) {
     const float3 ink = float3(0.949, 0.937, 0.918);
-    const float3 acc = float3(1.0, 0.357, 0.227);
+    const float3 acc = float3(1.0, 0.839, 0.039);
     float2 px = in.uv * u.size;
     float k = u.scale;
     float4 c = float4(0.0);
@@ -52,7 +53,7 @@ fragment float4 overlayFragment(VOut in [[stage_in]], constant OverlayUniforms& 
     if (u.hasPlan > 0.5) {
         float4 r = u.crop * float4(u.size, u.size);
         bool inside = px.x >= r.x && px.x <= r.x + r.z && px.y >= r.y && px.y <= r.y + r.w;
-        if (!inside) c = over(c, float3(0.0), 0.5);
+        if (!inside) c = over(c, float3(0.0), u.aligned > 0.5 ? 0.6 : 0.45);
 
         // Drittel-Raster
         if (inside) {
@@ -69,7 +70,7 @@ fragment float4 overlayFragment(VOut in [[stage_in]], constant OverlayUniforms& 
         db = min(db, min(segDist(px, tr, tr - float2(L, 0)), segDist(px, tr, tr + float2(0, L))));
         db = min(db, min(segDist(px, bl, bl + float2(L, 0)), segDist(px, bl, bl - float2(0, L))));
         db = min(db, min(segDist(px, br, br - float2(L, 0)), segDist(px, br, br - float2(0, L))));
-        c = over(c, acc, stroke(db, 3.0 * k));
+        c = over(c, u.aligned > 0.5 ? acc : ink, stroke(db, (u.aligned > 0.5 ? 4.0 : 3.0) * k));
 
         // Pfeil vom Motiv zum Zielpunkt
         float2 s = u.subject * u.size, t = u.target * u.size;

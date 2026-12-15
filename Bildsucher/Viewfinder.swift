@@ -12,6 +12,7 @@ struct OverlayUniforms {
     var hasPlan: Float = 0
     var scale: Float = 3
     var level: Float = 0
+    var aligned: Float = 0
 }
 
 /// Sucher auf der GPU: Kamerabild + 3D-LUT über Core Image auf Metal,
@@ -27,7 +28,7 @@ final class ViewfinderRenderer: NSObject, MTKViewDelegate {
     private var lut: CIFilter?
 
     var uniforms = OverlayUniforms()
-    var look: Look = .natural {
+    var look: FilmLook = .natural {
         didSet { if look != oldValue { lut = look.filter() } }
     }
 
@@ -112,7 +113,8 @@ struct MetalViewfinder: UIViewRepresentable {
     let plan: Plan?
     let roll: Double
     let showLevel: Bool
-    let look: Look
+    let look: FilmLook
+    let aligned: Bool
 
     func makeUIView(context: Context) -> MTKView {
         let v = MTKView(frame: .zero, device: renderer.device)
@@ -137,6 +139,7 @@ struct MetalViewfinder: UIViewRepresentable {
         }
         u.roll = Float(roll)
         u.level = showLevel ? 1 : 0
+        u.aligned = aligned ? 1 : 0
         renderer.uniforms = u
         renderer.look = look
     }

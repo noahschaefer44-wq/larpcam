@@ -40,11 +40,12 @@ struct PlanFilter {
     private var sx = Kalman1D(q: 0.002, r: 0.002)
     private var sy = Kalman1D(q: 0.002, r: 0.002)
 
-    mutating func update(_ p: Plan, dt: Double) -> Plan {
+    mutating func update(_ p: Plan, dt: Double, clampCrop: Bool = true) -> Plan {
         let w = CGFloat(cw.update(Double(p.crop.width), dt: dt))
         let x = CGFloat(cx.update(Double(p.crop.midX), dt: dt))
         let y = CGFloat(cy.update(Double(p.crop.midY), dt: dt))
-        let crop = CropEngine.clamp(CGRect(x: x - w / 2, y: y - w / 2, width: w, height: w))
+        let raw = CGRect(x: x - w / 2, y: y - w / 2, width: w, height: w)
+        let crop = clampCrop ? CropEngine.clamp(raw) : raw
         let s = CGPoint(x: sx.update(Double(p.subject.x), dt: dt), y: sy.update(Double(p.subject.y), dt: dt))
         return CropEngine.plan(crop, subject: s)
     }
