@@ -145,3 +145,54 @@ final class PipelineTests: XCTestCase {
         XCTAssertEqual(planet.extent, a.extent)
     }
 }
+
+import CoreML
+
+final class LaMaProbe: XCTestCase {
+    /// Direkt am Modell: welche Maskenwerte und Farbbereiche erwartet LaMa?
+    func testProbe() throws {
+        let m = try XCTUnwrap(ModelKit.shared.model(.lama))
+        let side = 512
+        // Bild: grau mit schwarzem Quadrat in der Mitte
+        let img = CIImage(color: CIColor(red: 0.5, green: 0.6, blue: 0.8)).cropped(to: CGRect(x: 0, y: 0, width: side, height: side))
+        let sq = CIImage(color: .black).cropped(to: CGRect(x: 216, y: 216, width: 80, height: 80))
+        let input = sq.composited(over: img)
+        let maskImg = CIImage(color: .white).cropped(to: CGRect(x: 196, y: 196, width: 120, height: 120))
+            .composited(over: CIImage(color: .black).cropped(to: CGRect(x: 0, y: 0, width: side, height: side)))
+        let d = m.modelDescription
+        for (k, v) in d.inputDescriptionsByName { print("PROBE in", k, v.multiArrayConstraint?.shape ?? [], v.type.rawValue) }
+        for (k, v) in d.outputDescriptionsByName { print("PROBE out", k, v.multiArrayConstraint?.shape ?? [], v.type.rawValue) }
+        let fi = try XCTUnwrap(ModelKit.feature(d.inputDescriptionsByName["image"]!, input, gray: false))
+        for scale in [1.0, 255.0] {
+            let fm = try XCTUnwrap(ModelKit.feature(d.inputDescriptionsByName["mask"]!, maskImg, gray: true))
+            let arr = fm.multiArrayValue!
+            var sum = 0.0
+            let p = arr.dataPointer.bindMemory(to: Float.self, capacity: arr.count)
+            for i in 0..<arr.count { p[i] = p[i] * Float(scale); sum += Double(p[i]) }
+            let ia = fi.multiArrayValue!
+            let ip = ia.dataPointer.bindMemory(to: Float.self, capacity: ia.count)
+            var lo: Float = 9, hi: Float = -9
+            for i in 0..<ia.count { lo = min(lo, ip[i]); hi = max(hi, ip[i]) }
+            let out = try m.prediction(from: MLDictionaryFeatureProvider(dictionary: ["image": fi, "mask": fm]))
+            let o = out.featureValue(for: d.outputDescriptionsByName.keys.first!)!.multiArrayValue!
+            let op = o.dataPointer.bindMemory(to: Float.self, capacity: o.count)
+            var olo: Float = 1e9, ohi: Float = -1e9
+            for i in 0..<o.count { olo = min(olo, op[i]); ohi = max(ohi, op[i]) }
+            // Mitte des Quadrats, Kanal 0
+            let st = o.strides.map(\.intValue)
+            let center = op[256 * st[2] + 256 * st[3]]
+            let corner = op[20 * st[2] + 20 * st[3]]
+            print("PROBE scale", scale, "maskSum", sum, "imgRange", lo, hi, "outRange", olo, ohi, "center", center, "corner", corner)
+            let ci = try XCTUnwrap(ModelKit.image(out.featureValue(for: d.outputDescriptionsByName.keys.first!)!, normalize: false))
+            print("PROBE ci center", PipelineTests.stats(ci.cropped(to: CGRect(x: 236, y: 236, width: 40, height: 40))), "corner", PipelineTests.stats(ci.cropped(to: CGRect(x: 0, y: 0, width: 40, height: 40))))
+        }
+        // Gesamter Weg über ModelKit
+        let big = CIImage(color: CIColor(red: 0.5, green: 0.6, blue: 0.8)).cropped(to: CGRect(x: 0, y: 0, width: 1200, height: 900))
+        let bigIn = CIImage(color: .black).cropped(to: CGRect(x: 500, y: 400, width: 80, height: 80)).composited(over: big)
+        let bigMask = CIImage(color: .white).cropped(to: CGRect(x: 480, y: 380, width: 120, height: 120))
+            .composited(over: CIImage(color: .black).cropped(to: CGRect(x: 0, y: 0, width: 1200, height: 900)))
+        print("PROBE bounds", ModelKit.maskBounds(bigMask) as Any)
+        let r = try XCTUnwrap(ModelKit.shared.inpaint(bigIn, mask: bigMask, key: "probe"))
+        print("PROBE full center", PipelineTests.stats(r.cropped(to: CGRect(x: 520, y: 420, width: 40, height: 40))), "extent", r.extent)
+    }
+}
