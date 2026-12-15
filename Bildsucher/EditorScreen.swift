@@ -610,7 +610,7 @@ struct HueTrack: View {
             .frame(maxHeight: .infinity)
             .contentShape(Rectangle())
             .gesture(DragGesture(minimumDistance: 0).onChanged { v in
-                hue = max(0, min(360, v.location.x / g.size.width * 360))
+                hue = max(0, min(360, Double(v.location.x / g.size.width) * 360))
             })
         }
     }
@@ -654,7 +654,7 @@ struct CurveEditor: View {
             .contentShape(Rectangle())
             .gesture(DragGesture(minimumDistance: 0).onChanged { v in
                 let i = max(0, min(4, Int((v.location.x / w * 4).rounded())))
-                curve[i] = max(0, min(1, 1 - v.location.y / h))
+                curve[i] = max(0, min(1, 1 - Double(v.location.y / h)))
             })
             .onTapGesture(count: 2) { curve = [0, 0.25, 0.5, 0.75, 1] }
         }
