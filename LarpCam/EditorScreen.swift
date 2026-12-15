@@ -23,7 +23,7 @@ final class EditorModel: ObservableObject {
     private var autoFilters: [CIFilter] = []
     private var autoKey = ""
     private var renderTask: Task<Void, Never>?
-    private let queue = DispatchQueue(label: "bildsucher.editor", qos: .userInitiated)
+    private let queue = DispatchQueue(label: "larpcam.editor", qos: .userInitiated)
 
     init(item: LibraryItem) {
         self.item = item
@@ -49,6 +49,7 @@ final class EditorModel: ObservableObject {
                         self.params = p
                         self.report = report
                         self.recipe = report.recipe
+                        self.beforeAuto = report.beforeRecipe
                         self.aiCrop = p.crop
                         self.analyzing = false
                         self.item.analyzed = true
@@ -119,6 +120,15 @@ final class EditorModel: ObservableObject {
     }
 
     @Published var recipe: AutoRecipe.Result?
+    /// Stand vor der Auto-Bearbeitung, für Rückgängig
+    @Published var beforeAuto: EditParams?
+
+    func undoAuto() {
+        guard let b = beforeAuto else { return }
+        params = b
+        beforeAuto = nil
+        recipe = nil
+    }
 
     /// Ein Klick: Look, Licht und Farbe passend zum Motiv
     func autoEdit() {
@@ -129,6 +139,7 @@ final class EditorModel: ObservableObject {
             let small = Composer.downscaled(proxy, maxSide: 600)
             let r = AutoRecipe.apply(to: &p, image: Develop.geometry(small, p), style: AppSettings.shared.editStyle)
             DispatchQueue.main.async {
+                self.beforeAuto = p0
                 self.params = p
                 self.recipe = r
             }
@@ -161,9 +172,10 @@ final class EditorModel: ObservableObject {
         }
     }
 
-    /// Volle Auflösung inklusive Rahmen als JPEG
-    func export() async -> Data? {
+    /// Volle Auflösung inklusive Rahmen als JPEG, auf Wunsch als 9:16 für TikTok und Reels
+    func export(story: Bool = false) async -> Data? {
         let p = params
+        let mark = AppSettings.shared.watermark
         return await withCheckedContinuation { cont in
             queue.async {
                 guard let src = self.source else { cont.resume(returning: nil); return }
@@ -174,7 +186,8 @@ final class EditorModel: ObservableObject {
                                                           colorSpace: CGColorSpace(name: CGColorSpace.displayP3)) else {
                     cont.resume(returning: nil); return
                 }
-                let framed = FrameComposer.compose(cg, p)
+                var framed = FrameComposer.compose(cg, p)
+                if story { framed = FrameComposer.story(framed, watermark: mark) }
                 cont.resume(returning: UIImage(cgImage: framed).jpegData(compressionQuality: 0.93))
             }
         }
@@ -251,10 +264,12 @@ struct EditorScreen: View {
             .onLongPressGesture(minimumDuration: 0.12, maximumDistance: 40, perform: {}, onPressingChanged: { showOriginal = $0 })
 
             status
-                .frame(height: 28)
+                .frame(height: 44)
 
             toolArea
+                .frame(maxWidth: .infinity)
                 .frame(height: 180)
+                .clipped()
 
             tabBar
                 .padding(.horizontal, 12)
@@ -285,14 +300,17 @@ struct EditorScreen: View {
 
             Spacer()
 
-            GlassIcon(symbol: "square.and.arrow.up", size: 40) {
-                Task {
-                    guard let data = await m.export() else { return }
-                    let url = FileManager.default.temporaryDirectory.appendingPathComponent("Bildsucher-\(Int(Date().timeIntervalSince1970)).jpg")
-                    try? data.write(to: url)
-                    await MainActor.run { shareURL = url }
-                }
+            Menu {
+                Button { share(story: false) } label: { Label("Foto teilen", systemImage: "photo") }
+                Button { share(story: true) } label: { Label("Für TikTok und Reels (9:16)", systemImage: "rectangle.portrait") }
+            } label: {
+                Image(systemName: "square.and.arrow.up")
+                    .font(.system(size: 17, weight: .medium))
+                    .foregroundStyle(Palette.ink)
+                    .frame(width: 40, height: 40)
+                    .contentShape(Circle())
             }
+            .glass(Circle())
             .accessibilityLabel("Teilen")
 
             Button {
@@ -314,19 +332,42 @@ struct EditorScreen: View {
         }
     }
 
+    private func share(story: Bool) {
+        Task {
+            guard let data = await m.export(story: story) else { return }
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent("LarpCam-\(Int(Date().timeIntervalSince1970))\(story ? "-9x16" : "").jpg")
+            try? data.write(to: url)
+            await MainActor.run { shareURL = url }
+        }
+    }
+
     private var status: some View {
-        HStack(spacing: 8) {
-            if m.analyzing {
-                ProgressView().controlSize(.small).tint(Palette.sec)
-                Text("Die KI sucht Ausschnitt, Horizont und Licht")
-            } else if let r = m.report {
-                Text("Bildwertung \(Fmt.score(r.after))")
-                    .foregroundStyle(Palette.ink)
-                Text("vorher \(Fmt.score(r.before))" + (m.recipe.map { " · " + $0.name } ?? " · \(r.tried) Ausschnitte"))
-            } else if let rc = m.recipe {
-                Text("Automatisch: " + rc.name)
-            } else {
-                Text("Gedrückt halten für das Original")
+        VStack(spacing: 6) {
+            HStack(spacing: 8) {
+                if m.analyzing {
+                    ProgressView().controlSize(.small).tint(Palette.sec)
+                    Text("Die KI sucht Ausschnitt, Horizont und Look")
+                } else if let r = m.report {
+                    Text("Bildwertung \(Fmt.score(r.after))")
+                        .foregroundStyle(Palette.ink)
+                    Text("vorher \(Fmt.score(r.before))" + (m.item.burstOf.map { " · bestes von \($0)" } ?? ""))
+                } else {
+                    Text("Gedrückt halten für das Original")
+                }
+            }
+            if let rc = m.recipe {
+                HStack(spacing: 8) {
+                    Text(rc.reason)
+                        .foregroundStyle(Palette.sec)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
+                    if m.beforeAuto != nil {
+                        Button("Rückgängig") { m.undoAuto() }
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(Palette.acc)
+                    }
+                }
+                .padding(.horizontal, 16)
             }
         }
         .font(.system(size: 13))
@@ -642,19 +683,21 @@ struct ColorTool: View {
 
     private var hsl: some View {
         VStack(spacing: 12) {
-            HStack(spacing: 12) {
+            HStack(spacing: 0) {
                 ForEach(ColorBand.allCases) { b in
                     let c = ColorEngine.hueRGB(b.center)
                     Button { band = b.rawValue } label: {
                         Circle()
                             .fill(Color(red: c.0, green: c.1, blue: c.2))
-                            .frame(width: 24, height: 24)
+                            .frame(width: 22, height: 22)
                             .padding(3)
                             .overlay(Circle().stroke(band == b.rawValue ? Palette.ink : Color.clear, lineWidth: 2))
+                            .frame(maxWidth: .infinity)
                     }
                     .accessibilityLabel(b.name)
                 }
             }
+            .padding(.horizontal, 16)
             HStack(spacing: 8) {
                 ForEach(Array(["Farbton", "Sättigung", "Luminanz"].enumerated()), id: \.offset) { i, n in
                     Button { hslPart = i } label: {
@@ -687,7 +730,7 @@ struct ColorTool: View {
         ]
         let k = keys[range]
         return VStack(spacing: 8) {
-            HStack(spacing: 8) {
+            HStack(spacing: 4) {
                 ForEach(Array(keys.enumerated()), id: \.offset) { i, key in
                     let c = ColorEngine.hueRGB(params[keyPath: key.1])
                     Button { range = i } label: {

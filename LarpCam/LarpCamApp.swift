@@ -1,7 +1,7 @@
 import SwiftUI
 
 @main
-struct BildsucherApp: App {
+struct LarpCamApp: App {
     var body: some Scene {
         WindowGroup {
             RootView()

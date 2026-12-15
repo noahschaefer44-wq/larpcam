@@ -10,11 +10,7 @@ struct CameraScreen: View {
     @State private var param: CameraModel.Param = .ev
     @State private var showLibrary = false
     @State private var focusPoint: CGPoint?
-    @State private var draft: CGRect?
-    @State private var dragStart: CGPoint?
-    @State private var dragOrigin: CGRect?
-    @State private var pinchBase: CGRect?
-    @State private var poseCategory = "Stehen"
+    @State private var poseCategory = PoseLibrary.roles.first ?? "Model"
     @State private var showLUTs = false
 
     var body: some View {
@@ -51,6 +47,8 @@ struct CameraScreen: View {
         }
         .background(Palette.bg.ignoresSafeArea())
         .onAppear { cam.start() }
+        .onChange(of: cam.job?.id) { _, id in id == nil ? cam.resume() : cam.pause() }
+        .onChange(of: showLibrary) { _, open in open ? cam.pause() : cam.resume() }
         .sensoryFeedback(.impact(weight: .light), trigger: cam.aligned) { _, now in now && settings.haptics }
         .fullScreenCover(item: $cam.job) { item in
             EditorScreen(item: item) { cam.job = nil }
@@ -72,20 +70,28 @@ struct CameraScreen: View {
         HStack(spacing: 12) {
             GlassIcon(symbol: flashIcon, active: cam.flash != .off) { cam.cycleFlash() }
                 .accessibilityLabel("Blitz")
-            GlassIcon(symbol: "gearshape") { showSettings = true }
-                .accessibilityLabel("Einstellungen")
             Spacer()
             HStack(spacing: 0) {
                 Button { cam.setAspect(cam.aspect.next) } label: {
                     Text(cam.aspect.rawValue)
-                        .frame(minWidth: 52, minHeight: 36)
+                        .frame(minWidth: 48, minHeight: 36)
                 }
+                Rectangle().fill(Palette.line).frame(width: 1, height: 16)
+                Button { cam.cycleTimer() } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: "timer").font(.system(size: 13))
+                        if cam.timer > 0 { Text("\(cam.timer)").monospacedDigit() }
+                    }
+                    .foregroundStyle(cam.timer > 0 ? Palette.acc : Palette.sec)
+                    .frame(minWidth: 40, minHeight: 36)
+                }
+                .accessibilityLabel("Selbstauslöser")
                 if cam.rawSupported {
                     Rectangle().fill(Palette.line).frame(width: 1, height: 16)
                     Button { cam.toggleRAW() } label: {
                         Text("RAW")
                             .foregroundStyle(cam.raw ? Palette.acc : Palette.sec)
-                            .frame(minWidth: 52, minHeight: 36)
+                            .frame(minWidth: 44, minHeight: 36)
                     }
                 }
                 Rectangle().fill(Palette.line).frame(width: 1, height: 16)
@@ -101,8 +107,8 @@ struct CameraScreen: View {
             .padding(.horizontal, 4)
             .glass(Capsule())
             Spacer()
-            GlassIcon(symbol: "slider.horizontal.3", active: showControls || cam.manual) { showControls.toggle() }
-                .accessibilityLabel("Manuelle Steuerung")
+            GlassIcon(symbol: "gearshape") { showSettings = true }
+                .accessibilityLabel("Einstellungen")
         }
     }
 
@@ -128,14 +134,17 @@ struct CameraScreen: View {
             }
 
             if cam.mode == .pose, let p = cam.pose {
-                PoseGhost(pose: p, person: cam.personBox, ok: cam.poseResult?.ok ?? [])
+                PoseGhost(pose: p, fitted: cam.ghost, hints: cam.hints, ok: cam.poseResult?.ok ?? [])
+                    .animation(.easeOut(duration: 0.15), value: cam.ghost)
             }
 
-            if let d = draft {
-                Rectangle()
-                    .stroke(Palette.acc, style: StrokeStyle(lineWidth: 2, dash: [6, 4]))
-                    .frame(width: d.width * size.width, height: d.height * size.height)
-                    .position(x: d.midX * size.width, y: d.midY * size.height)
+            if let c = cam.countdown {
+                Text("\(c)")
+                    .font(.system(size: 96, weight: .semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(Palette.ink)
+                    .contentTransition(.numericText(countsDown: true))
+                    .animation(.easeOut(duration: 0.2), value: c)
                     .allowsHitTesting(false)
             }
 
@@ -154,22 +163,14 @@ struct CameraScreen: View {
                     coachPill
                     Spacer()
                 }
-                .overlay(alignment: .topTrailing) {
-                    if cam.userFrame != nil {
-                        Button("Lösen") { cam.clearFrame() }
-                            .font(.system(size: 13, weight: .medium))
-                            .foregroundStyle(Palette.ink)
-                            .padding(.horizontal, 12)
-                            .frame(height: 32)
-                            .glass(Capsule())
-                    }
-                }
                 Spacer()
                 ZStack {
                     lensRow
                     HStack {
+                        GlassIcon(symbol: "slider.horizontal.3", active: showControls || cam.manual) { showControls.toggle() }
+                            .accessibilityLabel("Manuelle Steuerung")
                         Spacer()
-                        if cam.mode != .frame {
+                        if cam.mode == .auto {
                             Button { cam.scan() } label: {
                                 Image(systemName: "viewfinder")
                                     .font(.system(size: 18, weight: .medium))
@@ -196,54 +197,6 @@ struct CameraScreen: View {
                 withAnimation(.easeOut(duration: 0.3)) { if focusPoint == p { focusPoint = nil } }
             }
         })
-        .simultaneousGesture(dragGesture(size))
-        .simultaneousGesture(pinchGesture)
-    }
-
-    private func dragGesture(_ size: CGSize) -> some Gesture {
-        DragGesture(minimumDistance: 8)
-            .onChanged { v in
-                let s = CGPoint(x: v.startLocation.x / size.width, y: v.startLocation.y / size.height)
-                let c = CGPoint(x: v.location.x / size.width, y: v.location.y / size.height)
-                if dragStart == nil {
-                    dragStart = s
-                    if let current = cam.plan?.crop, cam.guide == .guiding, current.contains(s), cam.mode != .pose {
-                        dragOrigin = current
-                    } else {
-                        dragOrigin = nil
-                    }
-                }
-                if let o = dragOrigin {
-                    draft = o.offsetBy(dx: c.x - s.x, dy: c.y - s.y)
-                } else if cam.mode == .frame {
-                    // Gleiches Seitenverhältnis wie der Sucher: gleiche normalisierte Kantenlänge
-                    let side = max(abs(c.x - s.x), abs(c.y - s.y))
-                    let x = c.x < s.x ? s.x - side : s.x
-                    let y = c.y < s.y ? s.y - side : s.y
-                    draft = CGRect(x: x, y: y, width: side, height: side)
-                }
-            }
-            .onEnded { _ in
-                if let d = draft, d.width > 0.08 { cam.setFrame(d) }
-                draft = nil
-                dragStart = nil
-                dragOrigin = nil
-            }
-    }
-
-    private var pinchGesture: some Gesture {
-        MagnifyGesture()
-            .onChanged { v in
-                guard cam.mode != .pose, let base = pinchBase ?? cam.plan?.crop else { return }
-                if pinchBase == nil { pinchBase = base }
-                let w = min(1, max(0.15, base.width / v.magnification))
-                draft = CGRect(x: base.midX - w / 2, y: base.midY - w / 2, width: w, height: w)
-            }
-            .onEnded { _ in
-                if let d = draft { cam.setFrame(d) }
-                draft = nil
-                pinchBase = nil
-            }
     }
 
     // MARK: Eine Anweisung nach fester Rangfolge
@@ -259,13 +212,19 @@ struct CameraScreen: View {
 
     private var coach: Coach {
         if cam.denied { return .text("Kein Zugriff auf die Kamera") }
+        if let c = cam.countdown { return .text("Auslösen in \(c)") }
+        if cam.mode == .pose {
+            if !cam.flat && settings.showLevel && abs(cam.roll) > 1.5 { return .text("Handy gerade halten") }
+            guard let r = cam.poseResult else { return .text("Stell dich ganz ins Bild") }
+            if r.score < 0.8 { return .text("Rolle nachstellen  \(Int(r.score * 100)) %") }
+            if settings.autoCapture { return .done("Halten, löst gleich aus") }
+            return .done("Sitzt. Auslösen")
+        }
         switch cam.guide {
-        case .scanning: return .text("Suche das beste Bild")
-        case .weak: return .scan("Kein starkes Motiv, probier einen anderen Blickwinkel")
-        case .lost: return .scan("Rahmen verloren, neu scannen")
-        case .idle:
-            if cam.mode == .frame { return .text("Zieh einen Rahmen um dein Motiv") }
-            return settings.autoScan ? .text("Halte kurz still") : .scan("Tippe zum Scannen")
+        case .scanning: return .text("Suche den besten Shot")
+        case .weak: return .scan("Hier gibt’s nichts zu larpen. Anderer Winkel?")
+        case .lost: return .scan("Rahmen weg, neu scannen")
+        case .idle: return settings.autoScan ? .text("Kurz stillhalten") : .scan("Tippen zum Scannen")
         default: break
         }
         if !cam.flat && settings.showLevel && abs(cam.roll) > 1.5 { return .text("Handy gerade halten") }
@@ -279,21 +238,17 @@ struct CameraScreen: View {
             if dy > 0.035 { dir.append("tiefer") } else if dy < -0.035 { dir.append("höher") }
             if !dir.isEmpty { return .text("Zum Rahmen: " + dir.joined(separator: " und ")) }
             if p.zoom > 1.08 {
-                if settings.autoZoom { return .text("Zoomt hinein") }
+                if settings.autoZoom { return .text("Zoomt rein") }
                 let target = cam.zoom * p.zoom
                 if let l = cam.lens(near: target) { return .lens(l, "Auf " + Fmt.zoom(l) + " wechseln") }
                 return .zoom("Auf " + Fmt.zoom(target) + " zoomen")
             }
         }
-        if cam.mode == .pose {
-            guard let r = cam.poseResult else { return .text("Stell dich ganz ins Bild") }
-            if r.score < 0.8 { return .text("Pose angleichen  \(Int(r.score * 100)) %") }
-        }
         if let ev = cam.advice.evLabel, abs(cam.advice.ev) >= 0.5, Date() > cam.adviceMutedUntil {
             return .exposure((cam.advice.reason.map { $0 + "  " } ?? "") + ev)
         }
-        if settings.autoCapture && cam.aligned { return .done("Halte still, löst gleich aus") }
-        return .done(cam.aligned ? "Perfekt, auslösen" : "Fast da")
+        if settings.autoCapture && cam.aligned { return .done("Stillhalten, löst gleich aus") }
+        return .done(cam.aligned ? "Main-Character-Shot. Auslösen" : "Fast")
     }
 
     private var coachPill: some View {
@@ -477,36 +432,32 @@ struct CameraScreen: View {
 
     private var posePicker: some View {
         VStack(spacing: 8) {
-            HStack(spacing: 8) {
-                ForEach(PoseLibrary.categories, id: \.self) { c in
-                    Button { poseCategory = c } label: {
-                        Text(c)
-                            .font(.system(size: 13, weight: .medium))
-                            .foregroundStyle(poseCategory == c ? Palette.acc : Palette.sec)
-                            .padding(.horizontal, 12)
-                            .frame(height: 28)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(PoseLibrary.roles, id: \.self) { c in
+                        Button { poseCategory = c } label: {
+                            Text(c)
+                                .font(.system(size: 13, weight: .medium))
+                                .foregroundStyle(poseCategory == c ? Palette.acc : Palette.sec)
+                                .padding(.horizontal, 12)
+                                .frame(height: 28)
+                        }
+                        .glass(Capsule())
                     }
-                    .glass(Capsule())
                 }
-                Spacer()
-                Text(cam.pose?.name ?? "")
-                    .font(.system(size: 12))
-                    .foregroundStyle(Palette.mut)
-                    .lineLimit(1)
+                .padding(.horizontal, 16)
             }
-            .padding(.horizontal, 16)
             ScrollViewReader { proxy in
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(spacing: 8) {
-                        ForEach(PoseLibrary.all.filter { $0.category == poseCategory }) { p in
+                        ForEach(PoseLibrary.all.filter { $0.role == poseCategory }) { p in
                             let on = cam.pose?.id == p.id
                             Button { cam.setPose(p) } label: {
-                                PoseThumb(pose: p)
+                                PoseThumb(pose: p, color: on ? Palette.acc : Palette.sec)
                                     .frame(width: 52, height: 68)
-                                    .background(on ? Palette.s2 : Palette.s1, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                        .stroke(on ? Palette.acc : Color.clear, lineWidth: 1.5))
+                                    .background(on ? Palette.s2 : Palette.s1, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                             }
+                            .buttonStyle(PressStyle())
                             .id(p.id)
                         }
                     }
@@ -515,6 +466,10 @@ struct CameraScreen: View {
                 .frame(height: 68)
                 .onAppear { if let id = cam.pose?.id { proxy.scrollTo(id) } }
             }
+            Text(cam.pose?.name ?? "")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(Palette.mut)
+                .lineLimit(1)
         }
     }
 
@@ -525,7 +480,7 @@ struct CameraScreen: View {
             ForEach(CameraModel.Mode.allCases) { m in
                 Button {
                     cam.mode = m
-                    if m != .frame { cam.clearFrame() }
+                    cam.clearFrame()
                 } label: {
                     Text(m.rawValue)
                         .font(.system(size: 15, weight: .medium))
@@ -558,7 +513,7 @@ struct CameraScreen: View {
             .accessibilityLabel("Bibliothek")
             .frame(maxWidth: .infinity, alignment: .leading)
 
-            Button { cam.capture() } label: {
+            Button { cam.shutter() } label: {
                 ZStack {
                     Circle().stroke(cam.aligned ? Palette.acc : Palette.ink, lineWidth: 4)
                     if cam.autoShot > 0 {
@@ -599,100 +554,3 @@ struct CameraScreen: View {
     }
 }
 
-// MARK: Posen zeichnen
-
-/// Zeichnet eine Pose als Körper mit Volumen: Rumpf, Kopf, Gliedmaßen, Hände und Füße
-enum PoseFigure {
-    static let widths: [String: CGFloat] = [
-        "lu": 0.058, "ru": 0.058, "lf": 0.046, "rf": 0.046,
-        "lt": 0.082, "rt": 0.082, "ls": 0.064, "rs": 0.064
-    ]
-
-    static func draw(_ ctx: inout GraphicsContext, pose: Pose, h: CGFloat, map: (CGPoint) -> CGPoint,
-                     body: Color, highlight: Color? = nil, ok: Set<String> = []) {
-        func pt(_ k: String) -> CGPoint? { pose.joints[k].map(map) }
-        var shape = Path()
-        // Rumpf als gerundetes Viereck zwischen Schultern und Hüften
-        if let ls = pt("lS"), let rs = pt("rS"), let lh = pt("lH"), let rh = pt("rH") {
-            let pad = h * 0.012
-            var torso = Path()
-            torso.move(to: CGPoint(x: ls.x - pad, y: ls.y - pad))
-            torso.addQuadCurve(to: CGPoint(x: rs.x + pad, y: rs.y - pad), control: CGPoint(x: (ls.x + rs.x) / 2, y: ls.y - h * 0.03))
-            torso.addQuadCurve(to: CGPoint(x: rh.x + pad * 2, y: rh.y), control: CGPoint(x: rs.x - h * 0.01, y: (rs.y + rh.y) / 2))
-            torso.addQuadCurve(to: CGPoint(x: lh.x - pad * 2, y: lh.y), control: CGPoint(x: (lh.x + rh.x) / 2, y: lh.y + h * 0.04))
-            torso.addQuadCurve(to: CGPoint(x: ls.x - pad, y: ls.y - pad), control: CGPoint(x: ls.x + h * 0.01, y: (ls.y + lh.y) / 2))
-            torso.closeSubpath()
-            shape.addPath(torso)
-        }
-        // Hals und Kopf
-        if let head = pt("head"), let neck = pt("neck") {
-            shape.addPath(capsule(neck, CGPoint(x: head.x, y: head.y + h * 0.04), h * 0.045))
-            let r = h * 0.058
-            shape.addEllipse(in: CGRect(x: head.x - r * 0.86, y: head.y - r * 1.05, width: r * 1.72, height: r * 2.1))
-        }
-        // Gliedmaßen
-        var good = Path()
-        for (limb, a, b) in Pose.limbs {
-            guard let pa = pt(a), let pb = pt(b) else { continue }
-            let c = capsule(pa, pb, h * (widths[limb] ?? 0.05))
-            if highlight != nil && ok.contains(limb) { good.addPath(c) } else { shape.addPath(c) }
-        }
-        // Hände und Füße
-        for side in ["l", "r"] {
-            if let w = pt(side + "W") {
-                let r = h * 0.026
-                shape.addEllipse(in: CGRect(x: w.x - r, y: w.y - r, width: r * 2, height: r * 2.2))
-            }
-            if let a = pt(side + "A") {
-                let dir: CGFloat = side == "l" ? -1 : 1
-                shape.addEllipse(in: CGRect(x: a.x - h * 0.03 + dir * h * 0.012, y: a.y - h * 0.008, width: h * 0.06, height: h * 0.03))
-            }
-        }
-        ctx.fill(shape, with: .color(body))
-        if let highlight { ctx.fill(good, with: .color(highlight)) }
-    }
-
-    /// Gliedmaß als Kapsel zwischen zwei Gelenken
-    static func capsule(_ a: CGPoint, _ b: CGPoint, _ w: CGFloat) -> Path {
-        let dx = b.x - a.x, dy = b.y - a.y
-        let len = max(0.001, hypot(dx, dy))
-        let rect = CGRect(x: -w / 2, y: -w / 2, width: len + w, height: w)
-        let path = Path(roundedRect: rect, cornerRadius: w / 2)
-        let t = CGAffineTransform(translationX: a.x, y: a.y).rotated(by: atan2(dy, dx))
-        return path.applying(t)
-    }
-}
-
-/// Zielpose als heller Körper über dem Sucher. Passende Gliedmaßen werden gelb.
-struct PoseGhost: View {
-    let pose: Pose
-    let person: CGRect?
-    let ok: Set<String>
-
-    var body: some View {
-        Canvas { ctx, size in
-            let box = person ?? CGRect(x: 0.3, y: 0.14, width: 0.4, height: 0.74)
-            let h = box.height * size.height
-            let cx = box.midX * size.width, top = box.minY * size.height
-            ctx.drawLayer { layer in
-                layer.opacity = 0.42
-                PoseFigure.draw(&layer, pose: pose, h: h, map: { CGPoint(x: cx + ($0.x - 0.5) * h, y: top + $0.y * h) },
-                                body: .white, highlight: Palette.acc, ok: ok)
-            }
-        }
-        .allowsHitTesting(false)
-    }
-}
-
-struct PoseThumb: View {
-    let pose: Pose
-
-    var body: some View {
-        Canvas { ctx, size in
-            let h = size.height * 0.86
-            let top = size.height * 0.07
-            PoseFigure.draw(&ctx, pose: pose, h: h, map: { CGPoint(x: size.width / 2 + ($0.x - 0.5) * h, y: top + $0.y * h) },
-                            body: Palette.sec)
-        }
-    }
-}

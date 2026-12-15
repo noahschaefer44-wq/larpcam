@@ -49,11 +49,13 @@ final class AppSettings: ObservableObject {
     @Published var haptics: Bool { didSet { d.set(haptics, forKey: "haptics") } }
     @Published var showLevel: Bool { didSet { d.set(showLevel, forKey: "showLevel") } }
     @Published var defaultAspect: AspectRatio { didSet { d.set(defaultAspect.rawValue, forKey: "defaultAspect") } }
+    @Published var burst: Bool { didSet { d.set(burst, forKey: "burst") } }
+    @Published var watermark: Bool { didSet { d.set(watermark, forKey: "watermark") } }
 
     init() {
         d.register(defaults: ["aiMode": "ensemble", "autoScan": true, "autoCapture": false, "autoZoom": false,
                               "autoEdit": true, "editStyle": "natural", "haptics": true, "showLevel": true,
-                              "defaultAspect": "3:4"])
+                              "defaultAspect": "3:4", "burst": true, "watermark": true])
         onboarded = d.bool(forKey: "onboarded")
         aiMode = AIMode(rawValue: d.string(forKey: "aiMode") ?? "") ?? .ensemble
         autoScan = d.bool(forKey: "autoScan")
@@ -64,6 +66,8 @@ final class AppSettings: ObservableObject {
         haptics = d.bool(forKey: "haptics")
         showLevel = d.bool(forKey: "showLevel")
         defaultAspect = AspectRatio(rawValue: d.string(forKey: "defaultAspect") ?? "") ?? .r3x4
+        burst = d.bool(forKey: "burst")
+        watermark = d.bool(forKey: "watermark")
     }
 
     /// Für Hintergrund-Threads: direkt aus UserDefaults
@@ -107,10 +111,14 @@ struct SettingsScreen: View {
                     Text("Die App erkennt das Motiv, etwa Porträt, Landschaft, Architektur, Essen oder Nacht, und wählt Look, Licht und Farbe nach bewährten Regeln der Bildbearbeitung. Architektur ohne starke Farben wird zum Beispiel schwarzweiß.")
                 }
 
-                Section("Aufnahme") {
+                Section {
                     Picker("Format", selection: $s.defaultAspect) {
                         ForEach(AspectRatio.allCases) { Text($0.rawValue).tag($0) }
                     }
+                    Toggle("Serienbild bei Rollen", isOn: $s.burst)
+                    Toggle("„Shot on LarpCam“ beim 9:16-Export", isOn: $s.watermark)
+                } header: { Text("Aufnahme") } footer: {
+                    Text("Bei Rollen macht LarpCam vier Bilder hintereinander und behält das mit den offenen Augen und dem schärfsten Gesicht.")
                 }
 
                 Section {
@@ -207,10 +215,15 @@ struct OnboardingView: View {
         VStack(alignment: .leading, spacing: 20) {
             Spacer()
             BrandMark(size: 88)
-            Text("Bildsucher")
-                .font(.system(size: 40, weight: .semibold))
-                .foregroundStyle(Palette.ink)
-            Text("Halte die Kamera auf eine Szene. Bildsucher findet den Ausschnitt, der am stärksten wirkt, legt einen Rahmen darauf und führt dich hin. Danach entwickelst du das Foto wie einen Film.")
+            VStack(alignment: .leading, spacing: 6) {
+                Text("LarpCam")
+                    .font(.system(size: 40, weight: .semibold))
+                    .foregroundStyle(Palette.ink)
+                Text("Fotografier, als wärst du Profi")
+                    .font(.system(size: 20, weight: .medium))
+                    .foregroundStyle(Palette.acc)
+            }
+            Text("Halt die Kamera auf eine Szene. LarpCam findet das beste Bild, legt einen Rahmen drauf und führt dich hin. Den Rest larpst du.")
                 .font(.system(size: 17))
                 .foregroundStyle(Palette.sec)
                 .fixedSize(horizontal: false, vertical: true)

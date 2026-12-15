@@ -6,7 +6,7 @@ import SwiftUI
 
 final class CameraModel: NSObject, ObservableObject {
     enum Mode: String, CaseIterable, Identifiable {
-        case auto = "Auto", frame = "Rahmen", pose = "Pose"
+        case auto = "Auto", pose = "Rollen"
         var id: String { rawValue }
     }
     enum Param: String, CaseIterable, Identifiable {
@@ -44,6 +44,12 @@ final class CameraModel: NSObject, ObservableObject {
     @Published var weakScene = false
     @Published var adviceMutedUntil = Date.distantPast
     @Published var job: LibraryItem?
+    /// Zielpose, auf die erkannte Person gelegt (Sucher-Koordinaten)
+    @Published var ghost: [String: CGPoint]?
+    @Published var hints: [PoseFit.Hint] = []
+    /// Selbstauslöser in Sekunden: 0, 3 oder 10
+    @Published var timer = 0
+    @Published var countdown: Int?
     @Published var busyCapture = false
 
     // Hardware
@@ -63,9 +69,9 @@ final class CameraModel: NSObject, ObservableObject {
 
     private let photoOut = AVCapturePhotoOutput()
     private let videoOut = AVCaptureVideoDataOutput()
-    private let sessionQ = DispatchQueue(label: "bildsucher.session", qos: .userInitiated)
-    private let videoQ = DispatchQueue(label: "bildsucher.video", qos: .userInteractive)
-    private let analysisQ = DispatchQueue(label: "bildsucher.analysis", qos: .utility)
+    private let sessionQ = DispatchQueue(label: "larpcam.session", qos: .userInitiated)
+    private let videoQ = DispatchQueue(label: "larpcam.video", qos: .userInteractive)
+    private let analysisQ = DispatchQueue(label: "larpcam.analysis", qos: .utility)
     private let motion = CMMotionManager()
     private var device: AVCaptureDevice?
     private var input: AVCaptureDeviceInput?
@@ -91,6 +97,15 @@ final class CameraModel: NSObject, ObservableObject {
     private var lowStreak = 0
     private var highStreak = 0
     private var scanRequested = false
+    private var scanFrames: [CIImage] = []
+    private var lastLostFrame: CGRect?
+    private var visAspect: CGFloat = 0.75
+    private var ghostCurrent: [String: CGPoint]?
+    private var ghostTarget: PoseFit.Fit?
+    private var running = false
+    // Serienbild
+    private var burstTarget = 1
+    private var shots: [(raw: Data?, processed: Data?)] = []
     private var guideState: Guide = .idle
     private var lastPoseScan = 0.0
     private var steadySince: Date?
@@ -127,6 +142,43 @@ final class CameraModel: NSObject, ObservableObject {
         startMotion()
         setAspect(settings.defaultAspect)
         setPose(pose)
+    }
+
+    /// Kamera anhalten, solange Editor oder Bibliothek offen sind: spart Akku und Wärme
+    func pause() {
+        sessionQ.async { if self.session.isRunning { self.session.stopRunning() } }
+    }
+
+    func resume() {
+        guard !denied else { return }
+        sessionQ.async { if self.configured && !self.session.isRunning { self.session.startRunning() } }
+    }
+
+    func cycleTimer() {
+        timer = timer == 0 ? 3 : (timer == 3 ? 10 : 0)
+    }
+
+    /// Auslöser: mit Selbstauslöser erst herunterzählen
+    func shutter() {
+        guard !busyCapture else { return }
+        if countdown != nil { countdown = nil; return }
+        guard timer > 0 else { capture(); return }
+        countdown = timer
+        tickCountdown()
+    }
+
+    private func tickCountdown() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+            guard let c = self.countdown else { return }
+            if c <= 1 {
+                self.countdown = nil
+                self.capture()
+            } else {
+                self.countdown = c - 1
+                if self.settings.haptics { UIImpactFeedbackGenerator(style: .soft).impactOccurred() }
+                self.tickCountdown()
+            }
+        }
     }
 
     func stop() {
@@ -228,7 +280,8 @@ final class CameraModel: NSObject, ObservableObject {
         aspect = a
         let v = a.visible(in: 3.0 / 4.0)
         clearFrame()
-        analysisQ.async { self.vis = v; self.filter.reset() }
+        let ar = a.value
+        analysisQ.async { self.vis = v; self.visAspect = ar; self.filter.reset() }
     }
 
     func setPose(_ p: Pose?) {
@@ -274,7 +327,7 @@ final class CameraModel: NSObject, ObservableObject {
 
     /// Szene neu scannen: die KI wählt das beste Bild und legt einen festen Rahmen darauf
     func scan() {
-        guard mode != .frame || userFrame == nil else { return }
+        guard userFrame == nil else { return }
         userFrame = nil
         guide = .scanning
         weakScene = false
@@ -296,7 +349,7 @@ final class CameraModel: NSObject, ObservableObject {
             steadySince = nil
             if speed > 0.6 && movingSince == nil { movingSince = now }
         }
-        if settings.autoScan, mode != .frame, userFrame == nil, now > cooldownUntil,
+        if settings.autoScan, userFrame == nil, now > cooldownUntil, countdown == nil,
            guide == .idle || guide == .lost || guide == .weak,
            let st = steadySince, now.timeIntervalSince(st) > (guide == .weak ? 2.5 : 0.8) {
             steadySince = nil
@@ -485,7 +538,7 @@ final class CameraModel: NSObject, ObservableObject {
     func capture() {
         guard !busyCapture else { return }
         busyCapture = true
-        let mode = flash
+        let flashSetting = flash
         let useRaw = raw
         var params = EditParams()
         params.aspect = aspect
@@ -497,10 +550,23 @@ final class CameraModel: NSObject, ObservableObject {
             params.zoomFactor = Double(d.videoZoomFactor)
         }
         let date = Date()
+        let burst = mode == .pose && settings.burst ? 4 : 1
+        let flashMode = burst > 1 ? AVCaptureDevice.FlashMode.off : flashSetting
         sessionQ.async {
             self.rawData = nil
             self.processedData = nil
+            self.shots = []
+            self.burstTarget = burst
             self.pendingMeta = (params, date)
+            for i in 0..<burst {
+                self.sessionQ.asyncAfter(deadline: .now() + Double(i) * 0.22) {
+                    self.shoot(raw: useRaw && burst == 1, flash: flashMode)
+                }
+            }
+        }
+    }
+
+    private func shoot(raw useRaw: Bool, flash mode: AVCaptureDevice.FlashMode) {
             var settings = AVCapturePhotoSettings()
             if useRaw, self.photoOut.isAppleProRAWEnabled,
                let fmt = self.photoOut.availableRawPhotoPixelFormatTypes.first(where: { AVCapturePhotoOutput.isAppleProRAWPixelFormat($0) }) {
@@ -513,7 +579,6 @@ final class CameraModel: NSObject, ObservableObject {
             settings.photoQualityPrioritization = .balanced
             self.orientConnections()
             self.photoOut.capturePhoto(with: settings, delegate: self)
-        }
     }
 
     // MARK: Analyse (Hintergrund, gedrosselt)
@@ -542,8 +607,13 @@ final class CameraModel: NSObject, ObservableObject {
 
         // 1 Scan: einmal das beste Bild suchen und festhalten
         if scanRequested {
-            scanRequested = false
-            runScan(visImage)
+            scanFrames.append(Composer.downscaled(visImage, maxSide: 512))
+            if scanFrames.count >= 3 {
+                scanRequested = false
+                let frames = scanFrames
+                scanFrames = []
+                runScan(frames)
+            }
         }
 
         // 2 Rahmen verfolgen, ohne neu zu wählen
@@ -554,15 +624,23 @@ final class CameraModel: NSObject, ObservableObject {
                 let side = (vb.width + vb.height) / 2
                 frameRect = CGRect(x: vb.midX - side / 2, y: vb.midY - side / 2, width: side, height: side)
             } else {
-                state = .lost
+                // Rahmen verloren: an der letzten Stelle neu suchen
+                lastLostFrame = frameRect
                 frameRect = nil
                 filter.reset()
+                if settings.autoScan {
+                    state = .scanning
+                    scanRequested = true
+                    scanFrames = []
+                } else {
+                    state = .lost
+                }
             }
         }
 
         // 3 Motiv für Pose und Belichtung, seltener
         let thermal = ProcessInfo.processInfo.thermalState
-        let every = thermal == .serious || thermal == .critical ? 1.0 : 0.4
+        let every = thermal == .serious || thermal == .critical ? 1.0 : (currentPose != nil ? 0.15 : 0.4)
         if now - lastPoseScan > every {
             lastPoseScan = now
             scene = SceneAnalyzer.analyze(Composer.downscaled(visImage, maxSide: 480), pose: currentPose != nil)
@@ -587,7 +665,21 @@ final class CameraModel: NSObject, ObservableObject {
 
         let adv = ExposureMeter.measure(pb, subject: scene.map { toFull($0.box) })
         let personBox = scene.flatMap { $0.kind == .object ? nil : $0.box }
-        let poseRes = currentPose.flatMap { p in scene.flatMap { PoseMatcher.match(p, live: $0.named) } }
+        let ar = visAspect
+        let poseRes = currentPose.flatMap { p in scene.flatMap { PoseMatcher.match(p, live: $0.named, aspect: ar) } }
+        // Zielpose auf die Person legen und weich dorthin morphen
+        var ghostOut: [String: CGPoint]?
+        var hintsOut: [PoseFit.Hint] = []
+        if let p = currentPose, let named = scene?.named, let fit = PoseFit.fit(p, live: named, aspect: ar) {
+            ghostTarget = fit
+            let start = ghostCurrent ?? p.joints.mapValues { CGPoint(x: 0.5 + ($0.x - 0.5) * 0.74 / ar, y: 0.14 + $0.y * 0.74) }
+            ghostCurrent = PoseFit.lerp(start, fit.joints, 0.3)
+            ghostOut = ghostCurrent
+            hintsOut = fit.hints
+        } else {
+            ghostTarget = nil
+            ghostCurrent = nil
+        }
         let currentFrame = frameRect
         let d = device
         DispatchQueue.main.async {
@@ -599,7 +691,14 @@ final class CameraModel: NSObject, ObservableObject {
                 if let f = currentFrame { self.userFrame = f } else if state != .guiding { self.userFrame = nil }
             }
             self.personBox = personBox
-            if self.mode == .pose { self.poseResult = poseRes }
+            if self.mode == .pose {
+                self.poseResult = poseRes
+                self.ghost = ghostOut
+                self.hints = hintsOut
+            } else if self.ghost != nil {
+                self.ghost = nil
+                self.hints = []
+            }
             if adv != self.advice { self.advice = adv }
             if let d, !self.manual {
                 self.iso = d.iso
@@ -626,9 +725,17 @@ final class CameraModel: NSObject, ObservableObject {
 
     /// Wie bei Framed: alle Motive finden, für jedes die besten Ausschnitte bilden,
     /// von der KI bewerten lassen und das beste als festen Rahmen setzen
-    private func runScan(_ visImage: CIImage) {
-        let small = Composer.downscaled(visImage, maxSide: 512)
-        let subjects = SceneAnalyzer.subjects(small)
+    private func runScan(_ frames: [CIImage]) {
+        guard let small = frames.last else { return }
+        // Motive aus drei Bildern: nur was in mindestens zwei davon auftaucht, gilt als stabil
+        let all = frames.map { SceneAnalyzer.subjects($0) }
+        let latest = all.last ?? []
+        let stable = latest.filter { s in
+            all.dropLast().contains { other in other.contains { SceneAnalyzer.iou($0.box, s.box) > 0.3 } }
+        }
+        let subjects = stable.isEmpty ? latest : stable
+        let near = lastLostFrame
+        lastLostFrame = nil
         guard let fullCG = Composer.ctx.createCGImage(small, from: small.extent) else { return }
         let fullScore = Aesthetics.evaluateSync(fullCG)
 
@@ -646,7 +753,8 @@ final class CameraModel: NSObject, ObservableObject {
                 let cropped = Composer.crop(small, c)
                 guard let cg = Composer.ctx.createCGImage(cropped, from: cropped.extent),
                       let r = Aesthetics.evaluateSync(cg) else { continue }
-                let total = r.score + Float(max(-2, rule - top)) * 0.15
+                var total = r.score + Float(max(-2, rule - top)) * 0.15
+                if let n = near, SceneAnalyzer.iou(n, c) > 0.3 { total += 0.15 }
                 if best == nil || total > best!.1 { best = (c, total, person) }
             }
         }
@@ -737,22 +845,63 @@ extension CameraModel: AVCapturePhotoCaptureDelegate {
     }
 
     func photoOutput(_ output: AVCapturePhotoOutput, didFinishCaptureFor resolvedSettings: AVCaptureResolvedPhotoSettings, error: Error?) {
-        let rawD = rawData, proc = processedData
-        guard let meta = pendingMeta, let original = rawD ?? proc else {
+        shots.append((raw: rawData, processed: processedData))
+        rawData = nil
+        processedData = nil
+        guard shots.count >= burstTarget else { return }
+        let all = shots
+        shots = []
+        guard let meta = pendingMeta else {
             DispatchQueue.main.async { self.busyCapture = false }
             return
         }
-        var params = meta.0
-        let date = meta.1
-        if let p = proc, let img = CIImage(data: p) {
-            params.info = ShotInfo(properties: img.properties, date: date)
-        } else {
-            params.info.date = date
+        DispatchQueue.global(qos: .userInitiated).async {
+            // Bei Serienbildern wählt die KI das beste: Gesichtsqualität (offene Augen, Schärfe), sonst Bildwertung
+            let datas = all.map { $0.processed ?? $0.raw }
+            let pick = all.count > 1 ? CameraModel.bestShot(datas) : 0
+            let shot = all[pick]
+            guard let original = shot.raw ?? shot.processed else {
+                DispatchQueue.main.async { self.busyCapture = false }
+                return
+            }
+            var params = meta.0
+            if let p = shot.processed, let img = CIImage(data: p) {
+                params.info = ShotInfo(properties: img.properties, date: meta.1)
+            } else {
+                params.info.date = meta.1
+            }
+            DispatchQueue.main.async {
+                var item = self.library.add(original: original, raw: shot.raw != nil,
+                                            processed: shot.raw != nil ? shot.processed : nil, params: params)
+                if all.count > 1 {
+                    item.burstOf = all.count
+                    self.library.save(item)
+                }
+                self.busyCapture = false
+                self.job = item
+            }
         }
-        DispatchQueue.main.async {
-            let item = self.library.add(original: original, raw: rawD != nil, processed: rawD != nil ? proc : nil, params: params)
-            self.busyCapture = false
-            self.job = item
+    }
+
+    static func bestShot(_ datas: [Data?]) -> Int {
+        var best = 0
+        var bestScore = -Float.infinity
+        for (i, d) in datas.enumerated() {
+            guard let d, let img = CIImage(data: d, options: [.applyOrientationProperty: true]) else { continue }
+            let small = Composer.downscaled(Composer.origin(img), maxSide: 900)
+            let req = VNDetectFaceCaptureQualityRequest()
+            try? VNImageRequestHandler(ciImage: small, options: [:]).perform([req])
+            var score: Float
+            let faces = (req.results ?? []).compactMap { $0.faceCaptureQuality }
+            if !faces.isEmpty {
+                score = faces.reduce(0, +) / Float(faces.count)
+            } else if let cg = Composer.ctx.createCGImage(small, from: small.extent) {
+                score = Aesthetics.evaluateSync(cg)?.score ?? 0
+            } else {
+                score = 0
+            }
+            if score > bestScore { bestScore = score; best = i }
         }
+        return best
     }
 }

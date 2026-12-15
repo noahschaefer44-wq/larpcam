@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Das Zeichen von Bildsucher: vier gelbe Eckwinkel, ein Punkt auf dem Drittel-Schnittpunkt.
+/// Das Zeichen von LarpCam: vier gelbe Eckwinkel, ein Punkt auf dem Drittel-Schnittpunkt.
 /// Dieselbe Form wie der Rahmen im Sucher.
 struct BrandMark: View {
     var size: CGFloat = 28
@@ -33,7 +33,7 @@ struct BrandWordmark: View {
     var body: some View {
         HStack(spacing: size * 0.4) {
             BrandMark(size: size * 1.3)
-            Text("Bildsucher")
+            Text("LarpCam")
                 .font(.system(size: size, weight: .semibold))
                 .foregroundStyle(Palette.ink)
         }
@@ -45,16 +45,20 @@ struct AboutView: View {
     @Environment(\.dismiss) private var dismiss
 
     private let blocks: [(String, String)] = [
-        ("Was Bildsucher macht",
-         "Bildsucher findet im Sucher den Ausschnitt, der am stärksten wirkt, und führt dich mit einer Anweisung zur Zeit dorthin. Danach entwickelst du das Foto wie einen Film, vom Original aus, so oft du willst."),
+        ("Was LarpCam macht",
+         "LarpCam sucht im Sucher den Ausschnitt, der am stärksten wirkt, legt einen Rahmen darauf und führt dich hin. Danach entwickelst du das Foto wie einen Film. Du siehst aus wie ein Profi, LarpCam sagt dir nur vor."),
+        ("Warum der Name",
+         "LARP steht für Live Action Role Play. Auf TikTok heißt larpen: so tun, als ob. Genau das machst du hier, nur mit besseren Fotos."),
         ("KI auf dem Gerät",
-         "Motiv, Gesichter, Körperhaltung und Horizont erkennt Apples Vision-Framework. Die Bildwertung kommt aus drei Modellen: Apples Ästhetik-Modell, NIMA Ästhetik und NIMA Technik. Alles läuft auf der Neural Engine, kein Bild verlässt das iPhone."),
+         "Motiv, Gesichter, Körperhaltung und Horizont erkennt Apples Vision-Framework. Die Bildwertung kommt aus Apples Ästhetik-Modell und zwei NIMA-Modellen. Alles läuft auf der Neural Engine, kein Bild verlässt das iPhone."),
         ("NIMA",
-         "Neural Image Assessment, MobileNet-Gewichte von idealo internet GmbH, Apache-Lizenz 2.0. Für Bildsucher nach Core ML umgewandelt."),
+         "Neural Image Assessment, MobileNet-Gewichte von idealo internet GmbH, Apache-Lizenz 2.0. Für LarpCam nach Core ML umgewandelt."),
         ("Film-LUTs",
          "347 Film-Simulationen als HaldCLUT von Pat David, Marc Roovers und Juan Melara, zusammengestellt in der Sammlung cyangraphics/clut. Lizenz: Creative Commons BY-SA 4.0. Filmnamen dienen nur der Beschreibung, es besteht keine Verbindung zu den Herstellern."),
+        ("Rollen",
+         "Die Posen-Figuren sind eigene Zeichnungen von LarpCam."),
         ("Eigene LUTs",
-         "3D-LUTs als .cube oder HaldCLUT als PNG lassen sich über Looks, Film-LUTs, Importieren hinzufügen.")
+         "3D-LUTs als .cube oder HaldCLUT als PNG lassen sich im Editor unter Looks, LUTs hinzufügen.")
     ]
 
     var body: some View {

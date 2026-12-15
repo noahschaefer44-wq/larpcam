@@ -322,7 +322,7 @@ enum FrameComposer {
                     .font: UIFont.monospacedSystemFont(ofSize: m * 0.026, weight: .medium),
                     .foregroundColor: UIColor(red: 0.95, green: 0.6, blue: 0.2, alpha: 1)
                 ]
-                NSAttributedString(string: "BILDSUCHER 400", attributes: label).draw(at: CGPoint(x: side + m * 0.04, y: top - m * 0.042))
+                NSAttributedString(string: "LARPCAM 400", attributes: label).draw(at: CGPoint(x: side + m * 0.04, y: top - m * 0.042))
                 NSAttributedString(string: "12  ▸ 12A", attributes: label).draw(at: CGPoint(x: size.width - side - m * 0.22, y: top + h + m * 0.012))
             case .specs:
                 let main: [NSAttributedString.Key: Any] = [
@@ -334,7 +334,7 @@ enum FrameComposer {
                     .foregroundColor: UIColor(white: 0.45, alpha: 1)
                 ]
                 let y = top + h + (bottom - m * 0.075) / 2
-                NSAttributedString(string: p.info.device, attributes: main).draw(at: CGPoint(x: side, y: y))
+                NSAttributedString(string: p.info.device + "  ·  LarpCam", attributes: main).draw(at: CGPoint(x: side, y: y))
                 let rest = [p.info.focal, p.info.aperture, p.info.shutter, p.info.iso].compactMap { $0 }.joined(separator: "   ")
                 NSAttributedString(string: rest, attributes: sub).draw(at: CGPoint(x: side, y: y + m * 0.042))
                 let df = DateFormatter()
@@ -343,6 +343,66 @@ enum FrameComposer {
                 ds.draw(at: CGPoint(x: size.width - side - ds.size().width, y: y + m * 0.042))
             default:
                 break
+            }
+        }
+        return ui.cgImage ?? photo
+    }
+
+    /// Hochformat 9:16 für TikTok und Reels: Foto mittig auf seiner eigenen, unscharfen Fläche,
+    /// darunter optional „Shot on LarpCam“
+    static func story(_ photo: CGImage, watermark: Bool) -> CGImage {
+        let size = CGSize(width: 1080, height: 1920)
+        let src = CIImage(cgImage: photo)
+        let e = src.extent
+        let k = max(size.width / e.width, size.height / e.height)
+        let bg = src.transformed(by: CGAffineTransform(scaleX: k, y: k))
+            .transformed(by: CGAffineTransform(translationX: (size.width - e.width * k) / 2, y: (size.height - e.height * k) / 2))
+            .clampedToExtent()
+            .applyingGaussianBlur(sigma: 60)
+            .applyingFilter("CIColorControls", parameters: [kCIInputBrightnessKey: -0.18, kCIInputSaturationKey: 0.9])
+            .cropped(to: CGRect(origin: .zero, size: size))
+        let bgCG = Composer.ctx.createCGImage(bg, from: CGRect(origin: .zero, size: size))
+        let fmt = UIGraphicsImageRendererFormat()
+        fmt.scale = 1
+        fmt.opaque = true
+        let ui = UIGraphicsImageRenderer(size: size, format: fmt).image { ctx in
+            UIColor.black.setFill()
+            ctx.fill(CGRect(origin: .zero, size: size))
+            if let bgCG { UIImage(cgImage: bgCG).draw(in: CGRect(origin: .zero, size: size)) }
+            let maxW = size.width - 120, maxH = size.height - 420
+            let s = min(maxW / e.width, maxH / e.height)
+            let w = e.width * s, h = e.height * s
+            let r = CGRect(x: (size.width - w) / 2, y: (size.height - h) / 2 - 40, width: w, height: h)
+            let path = UIBezierPath(roundedRect: r, cornerRadius: 28)
+            ctx.cgContext.saveGState()
+            path.addClip()
+            UIImage(cgImage: photo).draw(in: r)
+            ctx.cgContext.restoreGState()
+            if watermark {
+                let label = NSAttributedString(string: "Shot on LarpCam", attributes: [
+                    .font: UIFont.systemFont(ofSize: 34, weight: .semibold),
+                    .foregroundColor: UIColor(white: 1, alpha: 0.9)
+                ])
+                let ls = label.size()
+                let mark: CGFloat = 40, gap: CGFloat = 14
+                let total = mark + gap + ls.width
+                let x0 = (size.width - total) / 2, y0 = r.maxY + 70
+                // Zeichen: gelbe Eckwinkel und weißer Punkt
+                let c = ctx.cgContext
+                c.setStrokeColor(UIColor(red: 1, green: 0.839, blue: 0.039, alpha: 1).cgColor)
+                c.setLineWidth(5)
+                c.setLineCap(.round)
+                let mr = CGRect(x: x0, y: y0, width: mark, height: mark), l: CGFloat = 12
+                for (a, dx, dy) in [(CGPoint(x: mr.minX, y: mr.minY), 1.0, 1.0), (CGPoint(x: mr.maxX, y: mr.minY), -1.0, 1.0),
+                                    (CGPoint(x: mr.minX, y: mr.maxY), 1.0, -1.0), (CGPoint(x: mr.maxX, y: mr.maxY), -1.0, -1.0)] {
+                    c.move(to: CGPoint(x: a.x, y: a.y + dy * l))
+                    c.addLine(to: a)
+                    c.addLine(to: CGPoint(x: a.x + dx * l, y: a.y))
+                }
+                c.strokePath()
+                UIColor(white: 0.96, alpha: 1).setFill()
+                c.fillEllipse(in: CGRect(x: mr.minX + mark * 2 / 3 - 5, y: mr.minY + mark / 3 - 5, width: 10, height: 10))
+                label.draw(at: CGPoint(x: x0 + mark + gap, y: y0 + (mark - ls.height) / 2))
             }
         }
         return ui.cgImage ?? photo

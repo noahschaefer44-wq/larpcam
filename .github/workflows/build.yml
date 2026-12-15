@@ -28,8 +28,8 @@ jobs:
       - name: App bauen (ohne Signatur)
         run: |
           xcodebuild \
-            -project Bildsucher.xcodeproj \
-            -scheme Bildsucher \
+            -project LarpCam.xcodeproj \
+            -scheme LarpCam \
             -configuration Release \
             -sdk iphoneos \
             -destination 'generic/platform=iOS' \
@@ -42,17 +42,17 @@ jobs:
       - name: Als IPA verpacken
         run: |
           mkdir -p Payload
-          cp -R build/Build/Products/Release-iphoneos/Bildsucher.app Payload/
-          zip -qry Bildsucher.ipa Payload
+          cp -R build/Build/Products/Release-iphoneos/LarpCam.app Payload/
+          zip -qry LarpCam.ipa Payload
 
       - uses: actions/upload-artifact@v5
         with:
-          name: Bildsucher-ipa
-          path: Bildsucher.ipa
+          name: LarpCam-ipa
+          path: LarpCam.ipa
 
       - name: Als Release veröffentlichen
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           TAG="build-${{ github.run_number }}"
-          gh release create "$TAG" Bildsucher.ipa --repo "${{ github.repository }}" --title "Bildsucher Build ${{ github.run_number }}" --notes "Unsignierte IPA. Mit AltStore, Sideloadly oder TrollStore installieren." --latest
+          gh release create "$TAG" LarpCam.ipa --repo "${{ github.repository }}" --title "LarpCam Build ${{ github.run_number }}" --notes "Unsignierte IPA. Mit AltStore, Sideloadly oder TrollStore installieren." --latest

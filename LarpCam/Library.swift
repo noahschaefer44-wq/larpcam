@@ -9,6 +9,7 @@ struct LibraryItem: Codable, Identifiable, Equatable {
     var ext = "heic"
     var params = EditParams()
     var analyzed = false
+    var burstOf: Int?
 }
 
 /// Eigene Bibliothek: Original (HEIC oder ProRAW), Bearbeitung als JSON und Vorschaubild.

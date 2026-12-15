@@ -13,6 +13,7 @@ enum AutoRecipe {
 
     private struct Rule {
         let name: String
+        let why: String
         let keys: [String]
         let apply: (inout EditParams, Double) -> Void
     }
@@ -44,38 +45,38 @@ enum AutoRecipe {
     }
 
     private static let rules: [Rule] = [
-        Rule(name: "Nacht", keys: ["night", "night_sky", "fireworks", "concert", "nightclub"]) { p, k in
+        Rule(name: "Nacht", why: "Nachtszene: Schatten aufhellen, Lichter schützen, Korn wie bei hochempfindlichem Film", keys: ["night", "night_sky", "fireworks", "concert", "nightclub"]) { p, k in
             p.apply(.night); p.shadows = 0.25 * k; p.highlights = -0.2 * k
         },
-        Rule(name: "Sonnenuntergang", keys: ["sunset_sunrise", "sunset", "sunrise", "dusk"]) { p, k in
+        Rule(name: "Sonnenuntergang", why: "Sonnenuntergang: wärmer, Farben kräftiger, Himmel nicht ausbrennen lassen", keys: ["sunset_sunrise", "sunset", "sunrise", "dusk"]) { p, k in
             p.apply(.warm); p.temperature = 0.12 * k; p.vibrance = 0.2 * k; p.highlights = -0.3 * k
         },
-        Rule(name: "Porträt", keys: ["people", "portrait", "adult", "child", "baby", "selfie", "face", "teen", "wedding"]) { p, k in
+        Rule(name: "Porträt", why: "Porträt: warme Hauttöne, weiche Lichter, Orange etwas zurück", keys: ["people", "portrait", "adult", "child", "baby", "selfie", "face", "teen", "wedding"]) { p, k in
             p.apply(.warm); p.lookAmount = 0.7; p.highlights = -0.2 * k; p.shadows = 0.1 * k; p.vibrance = 0.05 * k
             p.saturation[ColorBand.orange.rawValue] = -0.08 * k
         },
-        Rule(name: "Essen", keys: ["food", "dessert", "drink", "meal", "baked_goods", "fruit", "coffee", "cake"]) { p, k in
+        Rule(name: "Essen", why: "Essen: warm, hell und satte Farben, damit es appetitlich wirkt", keys: ["food", "dessert", "drink", "meal", "baked_goods", "fruit", "coffee", "cake"]) { p, k in
             p.apply(.warm); p.lookAmount = 0.6; p.exposure = 0.08 * k; p.vibrance = 0.3 * k; p.highlights = -0.1 * k
         },
-        Rule(name: "Blumen und Pflanzen", keys: ["flower", "plant", "garden", "tree", "foliage", "leaf"]) { p, k in
+        Rule(name: "Blumen und Pflanzen", why: "Pflanzen: klarer Look, Farben und Grün kräftiger", keys: ["flower", "plant", "garden", "tree", "foliage", "leaf"]) { p, k in
             p.apply(.clear); p.vibrance = 0.3 * k; p.saturation[ColorBand.green.rawValue] = 0.1 * k
         },
-        Rule(name: "Strand und Wasser", keys: ["beach", "ocean", "sea", "lake", "water", "waterways", "pool", "snow", "ice"]) { p, k in
+        Rule(name: "Strand und Wasser", why: "Wasser und Strand: heller, etwas kühler, klare Farben", keys: ["beach", "ocean", "sea", "lake", "water", "waterways", "pool", "snow", "ice"]) { p, k in
             p.apply(.clear); p.exposure = 0.08 * k; p.vibrance = 0.2 * k; p.temperature = -0.05 * k
         },
-        Rule(name: "Landschaft", keys: ["landscape", "mountain", "sky", "field", "forest", "hill", "desert", "canyon", "cloudy", "outdoor"]) { p, k in
+        Rule(name: "Landschaft", why: "Landschaft: Himmel zurückholen, Schatten öffnen, mehr Farbe", keys: ["landscape", "mountain", "sky", "field", "forest", "hill", "desert", "canyon", "cloudy", "outdoor"]) { p, k in
             p.apply(.clear); p.vibrance = 0.25 * k; p.highlights = -0.35 * k; p.shadows = 0.2 * k; p.contrast = 0.1 * k
         },
-        Rule(name: "Architektur", keys: ["building", "architecture", "structure", "cityscape", "skyscraper", "bridge", "church", "street", "road", "tower"]) { p, k in
+        Rule(name: "Architektur", why: "Architektur mit Farbe: Kino-Look mit mehr Kontrast", keys: ["building", "architecture", "structure", "cityscape", "skyscraper", "bridge", "church", "street", "road", "tower"]) { p, k in
             p.apply(.cine); p.contrast = 0.12 * k; p.vignette = 0.15
         },
-        Rule(name: "Fahrzeug", keys: ["car", "vehicle", "automobile", "motorcycle", "sports_car"]) { p, k in
+        Rule(name: "Fahrzeug", why: "Fahrzeug: Kino-Look, Kontrast und dunkle Ränder", keys: ["car", "vehicle", "automobile", "motorcycle", "sports_car"]) { p, k in
             p.apply(.cine); p.contrast = 0.15 * k; p.highlights = -0.15 * k; p.vignette = 0.2
         },
-        Rule(name: "Tier", keys: ["animal", "dog", "cat", "bird", "pet", "horse", "mammal"]) { p, k in
+        Rule(name: "Tier", why: "Tier: warm, Fell und Augen klar", keys: ["animal", "dog", "cat", "bird", "pet", "horse", "mammal"]) { p, k in
             p.apply(.warm); p.lookAmount = 0.6; p.vibrance = 0.15 * k; p.shadows = 0.1 * k
         },
-        Rule(name: "Innenraum", keys: ["interior_room", "room", "living_room", "kitchen", "bedroom", "indoor", "furniture"]) { p, k in
+        Rule(name: "Innenraum", why: "Innenraum: heller, Schatten öffnen, leicht wärmer", keys: ["interior_room", "room", "living_room", "kitchen", "bedroom", "indoor", "furniture"]) { p, k in
             p.apply(.natural); p.exposure = 0.12 * k; p.shadows = 0.25 * k; p.temperature = 0.04 * k; p.vibrance = 0.1 * k
         }
     ]
@@ -106,15 +107,15 @@ enum AutoRecipe {
             base.apply(.silver)
             base.contrast = 0.15 * k
             base.vignette = 0.12
-            result = Result(name: "Schwarzweiß", reason: "Wenig Farbe, viel Kontrast")
+            result = Result(name: "Schwarzweiß", reason: "Wenig Farbe, viel Kontrast: Schwarzweiß betont Linien und Licht")
         } else if let b = best {
             b.0.apply(&base, k)
-            result = Result(name: b.0.name, reason: "Motiv erkannt")
+            result = Result(name: b.0.name, reason: b.0.why)
         } else {
             base.apply(.natural)
             base.vibrance = 0.12 * k
             if st.mean < 0.35 { base.exposure = 0.1 * k; base.shadows = 0.15 * k }
-            result = Result(name: "Allgemein", reason: "Kein eindeutiges Motiv")
+            result = Result(name: "Allgemein", reason: "Kein eindeutiges Motiv: natürliche Korrektur, etwas mehr Farbe")
         }
 
         switch style {

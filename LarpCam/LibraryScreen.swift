@@ -24,7 +24,7 @@ struct LibraryScreen: View {
                 }
                 Spacer()
                 GlassIcon(symbol: "info", size: 40) { about = true }
-                    .accessibilityLabel("Über Bildsucher")
+                    .accessibilityLabel("Über LarpCam")
                 GlassIcon(symbol: "xmark", size: 40) { dismiss() }
                     .accessibilityLabel("Schließen")
             }

@@ -1,4 +1,4 @@
-# Bildsucher
+# LarpCam
 
 iOS-Kamera-App: Sie erkennt, wo das Bild am schönsten wird, und führt dich mit Rahmen, Pfeil und Anweisungen dorthin. Danach stellt sie Zoom, Objektiv, Fokus, Belichtung und Blitz selbst ein. Voraussetzung ist iOS 18.
 
@@ -45,13 +45,13 @@ Mitgeliefert sind 347 Film-Simulationen aus [cyangraphics/clut](https://github.c
 
 1. Lege auf GitHub ein neues Repository an und lade den Inhalt dieses Ordners hoch, auch den Ordner `.github`.
 2. Öffne den Reiter **Actions**. Der Ablauf „IPA bauen“ startet von selbst und dauert etwa 5 Minuten.
-3. Lade unter dem fertigen Lauf bei **Artifacts** die Datei `Bildsucher-ipa` herunter.
-4. Installiere `Bildsucher.ipa` mit AltStore, Sideloadly oder TrollStore.
+3. Lade unter dem fertigen Lauf bei **Artifacts** die Datei `LarpCam-ipa` herunter.
+4. Installiere `LarpCam.ipa` mit AltStore, Sideloadly oder TrollStore.
 
 ## Mit Mac
 
 ```
 brew install xcodegen
 xcodegen generate
-open Bildsucher.xcodeproj
+open LarpCam.xcodeproj
 ```

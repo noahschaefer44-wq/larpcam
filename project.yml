@@ -1,31 +1,31 @@
-name: Bildsucher
+name: LarpCam
 options:
-  bundleIdPrefix: app.bildsucher
+  bundleIdPrefix: app.larpcam
   deploymentTarget:
     iOS: "18.0"
 targets:
-  Bildsucher:
+  LarpCam:
     type: application
     platform: iOS
     sources:
-      - path: Bildsucher
+      - path: LarpCam
         excludes:
           - "LUTs/**"
-      - path: Bildsucher/LUTs
+      - path: LarpCam/LUTs
         type: folder
         buildPhase: resources
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: app.bildsucher.camera
-        PRODUCT_NAME: Bildsucher
+        PRODUCT_BUNDLE_IDENTIFIER: app.larpcam.camera
+        PRODUCT_NAME: LarpCam
         SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "1"
-        MARKETING_VERSION: "1.1"
-        CURRENT_PROJECT_VERSION: "2"
+        MARKETING_VERSION: "2.0"
+        CURRENT_PROJECT_VERSION: "3"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         GENERATE_INFOPLIST_FILE: YES
-        INFOPLIST_KEY_CFBundleDisplayName: Bildsucher
-        INFOPLIST_KEY_NSCameraUsageDescription: Der Bildsucher braucht die Kamera, um dir den besten Bildausschnitt zu zeigen.
+        INFOPLIST_KEY_CFBundleDisplayName: LarpCam
+        INFOPLIST_KEY_NSCameraUsageDescription: LarpCam braucht die Kamera, um dir den besten Bildausschnitt zu zeigen.
         INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription: Damit fertige Fotos in deiner Mediathek gesichert werden.
         INFOPLIST_KEY_UISupportedInterfaceOrientations: UIInterfaceOrientationPortrait
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
