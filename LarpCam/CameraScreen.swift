@@ -55,6 +55,7 @@ struct CameraScreen: View {
                 .padding(.top, 16)
                 .padding(.bottom, 8)
         }
+        .buttonStyle(PressStyle())
         .background(Palette.bg.ignoresSafeArea())
         .background(HardwareShutter { cam.trigger() })
         .onAppear {
@@ -86,49 +87,54 @@ struct CameraScreen: View {
     // MARK: Oben
 
     private var topBar: some View {
-        HStack(spacing: 12) {
-            GlassIcon(symbol: flashIcon, active: cam.flash != .off) { cam.cycleFlash() }
+        HStack(spacing: 8) {
+            GlassIcon(symbol: flashIcon, active: cam.flash != .off, size: 40) { cam.cycleFlash() }
                 .accessibilityLabel("Blitz")
-            Spacer()
+            Spacer(minLength: 0)
             HStack(spacing: 0) {
                 Button { cam.setAspect(cam.aspect.next) } label: {
                     Text(cam.aspect.rawValue)
-                        .frame(minWidth: 48, minHeight: 36)
+                        .frame(width: 48, height: 36)
                 }
-                Rectangle().fill(Palette.line).frame(width: 1, height: 16)
+                divider
                 Button { cam.cycleTimer() } label: {
-                    HStack(spacing: 3) {
-                        Image(systemName: "timer").font(.system(size: 13))
+                    HStack(spacing: 2) {
+                        Image(systemName: "timer").font(.system(size: 14))
                         if cam.timer > 0 { Text("\(cam.timer)").monospacedDigit() }
                     }
                     .foregroundStyle(cam.timer > 0 ? Palette.acc : Palette.sec)
-                    .frame(minWidth: 40, minHeight: 36)
+                    .frame(width: 44, height: 36)
                 }
                 .accessibilityLabel("Selbstauslöser")
                 if cam.rawSupported {
-                    Rectangle().fill(Palette.line).frame(width: 1, height: 16)
+                    divider
                     Button { cam.toggleRAW() } label: {
                         Text("RAW")
                             .foregroundStyle(cam.raw ? Palette.acc : Palette.sec)
-                            .frame(minWidth: 44, minHeight: 36)
+                            .frame(width: 48, height: 36)
                     }
                 }
-                Rectangle().fill(Palette.line).frame(width: 1, height: 16)
+                divider
                 Text(Fmt.score(cam.liveScore))
                     .monospacedDigit()
                     .contentTransition(.numericText())
                     .animation(.easeOut(duration: 0.25), value: cam.liveScore)
-                    .frame(minWidth: 52, minHeight: 36)
+                    .frame(width: 44, height: 36)
                     .accessibilityLabel("Bildwertung")
             }
-            .font(.system(size: 15, weight: .medium))
+            .buttonStyle(PressStyle())
+            .font(.system(size: 14, weight: .medium))
             .foregroundStyle(Palette.ink)
             .padding(.horizontal, 4)
             .glass(Capsule())
-            Spacer()
-            GlassIcon(symbol: "gearshape") { showSettings = true }
+            Spacer(minLength: 0)
+            GlassIcon(symbol: "gearshape", size: 40) { showSettings = true }
                 .accessibilityLabel("Einstellungen")
         }
+    }
+
+    private var divider: some View {
+        Rectangle().fill(Palette.line).frame(width: 1, height: 16)
     }
 
     private var gridIndex: Int {
@@ -387,7 +393,7 @@ struct CameraScreen: View {
         }
         switch cam.guide {
         case .scanning: return .text("Suche den besten Shot")
-        case .weak: return .scan("Hier gibt’s nichts zu larpen. Anderer Winkel?")
+        case .weak: return .scan("Nichts zu larpen. Anderer Winkel?")
         case .lost: return .scan("Rahmen weg, neu scannen")
         case .idle: return settings.autoScan ? .text("Kurz stillhalten") : .scan("Tippen zum Scannen")
         default: break
@@ -441,16 +447,19 @@ struct CameraScreen: View {
             HStack(spacing: 6) {
                 Text(label)
                     .monospacedDigit()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
                 if tappable {
                     Image(systemName: "hand.tap")
                         .font(.system(size: 13))
                         .foregroundStyle(Palette.sec)
                 }
             }
-            .font(.system(size: 15, weight: .medium))
+            .font(.system(size: 14, weight: .medium))
             .foregroundStyle(done ? Palette.onAcc : Palette.ink)
             .padding(.horizontal, 16)
             .frame(height: 36)
+            .frame(maxWidth: 320)
         }
         .buttonStyle(PressStyle())
         .disabled(!tappable)
@@ -677,25 +686,28 @@ struct CameraScreen: View {
                     ForEach(CameraModel.Mode.allCases) { m in
                         Button {
                             cam.setMode(m)
-                            withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(m.id, anchor: .center) }
                         } label: {
                             Text(m.rawValue)
-                                .font(.system(size: 15, weight: .medium))
+                                .font(.system(size: 14, weight: cam.mode == m ? .semibold : .medium))
                                 .foregroundStyle(cam.mode == m ? Palette.acc : Palette.sec)
-                                .padding(.horizontal, 14)
+                                .padding(.horizontal, 12)
                                 .frame(height: 36)
-                                .background(cam.mode == m ? Color.white.opacity(0.1) : Color.clear, in: Capsule())
+                                .contentShape(Rectangle())
                         }
+                        .buttonStyle(PressStyle())
                         .id(m.id)
                     }
                 }
-                .padding(4)
-                .glass(Capsule())
-                .padding(.horizontal, 16)
+                .scrollTargetLayout()
             }
+            .safeAreaPadding(.horizontal, 160)
+            .onAppear { proxy.scrollTo(cam.mode.id, anchor: .center) }
             .onChange(of: cam.mode) { _, m in withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(m.id, anchor: .center) } }
         }
-        .frame(height: 44)
+        .frame(height: 36)
+        .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.12),
+                                     .init(color: .black, location: 0.88), .init(color: .clear, location: 1)],
+                             startPoint: .leading, endPoint: .trailing))
     }
 
     private var bottomRow: some View {

@@ -50,6 +50,19 @@ jobs:
             -skipPackagePluginValidation \
             build
 
+      - name: Bildbearbeitung im Simulator prüfen
+        continue-on-error: true
+        run: |
+          UDID=$(xcrun simctl list devices available -j | python3 -c "import json,sys; d=json.load(sys.stdin)['devices']; print(next(x['udid'] for k,v in d.items() if 'iOS' in k for x in v if x['name'].startswith('iPhone')))")
+          echo "Simulator $UDID"
+          xcodebuild test \
+            -project LarpCam.xcodeproj \
+            -scheme LarpCam \
+            -destination "id=$UDID" \
+            -derivedDataPath build-test \
+            -skipPackagePluginValidation \
+            CODE_SIGNING_ALLOWED=NO 2>&1 | grep -E "Test Case|error:|XCTAssert|EDITOR|LOOK|LUT |LAMA|ESRGAN|DEPTH|MASKS|STACK|FUSE|PLANET|Executed" || true
+
       - name: Als IPA verpacken
         run: |
           mkdir -p Payload

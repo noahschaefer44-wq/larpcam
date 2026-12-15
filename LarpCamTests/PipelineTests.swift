@@ -1,0 +1,147 @@
+import XCTest
+import CoreImage
+import UIKit
+@testable import LarpCam
+
+/// Prüft die Bildbearbeitung ohne Kamera im Simulator: Editor, Looks, LUTs, KI-Modelle.
+final class PipelineTests: XCTestCase {
+
+    /// Testbild: Verlauf als Himmel, Boden, Kreis als Motiv, kleines Quadrat als Störer
+    static func sample(_ w: CGFloat = 1200, _ h: CGFloat = 900) -> UIImage {
+        let fmt = UIGraphicsImageRendererFormat()
+        fmt.scale = 1
+        return UIGraphicsImageRenderer(size: CGSize(width: w, height: h), format: fmt).image { ctx in
+            let c = ctx.cgContext
+            let colors = [UIColor(red: 0.35, green: 0.6, blue: 0.95, alpha: 1).cgColor, UIColor(red: 0.85, green: 0.9, blue: 1, alpha: 1).cgColor] as CFArray
+            let g = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: [0, 1])!
+            c.drawLinearGradient(g, start: .zero, end: CGPoint(x: 0, y: h * 0.6), options: [])
+            UIColor(red: 0.3, green: 0.45, blue: 0.2, alpha: 1).setFill()
+            c.fill(CGRect(x: 0, y: h * 0.6, width: w, height: h * 0.4))
+            UIColor(red: 0.85, green: 0.35, blue: 0.25, alpha: 1).setFill()
+            c.fillEllipse(in: CGRect(x: w * 0.35, y: h * 0.3, width: w * 0.3, height: w * 0.3))
+            UIColor.black.setFill()
+            c.fill(CGRect(x: w * 0.1, y: h * 0.15, width: 60, height: 60))
+        }
+    }
+
+    static func stats(_ img: CIImage) -> (mean: Float, r: Float, g: Float, b: Float) {
+        let e = img.extent
+        let o = img.applyingFilter("CIAreaAverage", parameters: [kCIInputExtentKey: CIVector(cgRect: e)])
+        var px = [Float](repeating: 0, count: 4)
+        Composer.ctx.render(o, toBitmap: &px, rowBytes: 16, bounds: CGRect(x: 0, y: 0, width: 1, height: 1), format: .RGBAf, colorSpace: nil)
+        return ((px[0] + px[1] + px[2]) / 3, px[0], px[1], px[2])
+    }
+
+    func testEditorRendersAndReactsToEdits() throws {
+        let data = try XCTUnwrap(PipelineTests.sample().jpegData(compressionQuality: 0.9))
+        let item = LibraryStore.shared.add(original: data, raw: false, processed: nil, params: EditParams(), ext: "jpg")
+        let m = EditorModel(item: item)
+        m.load()
+        let deadline = Date().addingTimeInterval(60)
+        while m.preview == nil && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.1)) }
+        let first = try XCTUnwrap(m.preview?.cgImage, "Editor zeigt kein Bild")
+        let a = PipelineTests.stats(CIImage(cgImage: first))
+        print("EDITOR start", a)
+        XCTAssertGreaterThan(a.mean, 0.05, "Vorschau ist schwarz")
+
+        m.params.exposure = 0.8
+        m.params.apply(.warm)
+        m.render()
+        var changed = false
+        let d2 = Date().addingTimeInterval(30)
+        while Date() < d2 {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+            if let p = m.preview?.cgImage, p !== first { changed = true; break }
+        }
+        XCTAssertTrue(changed, "Vorschau ändert sich nach Bearbeitung nicht")
+        if let p = m.preview?.cgImage {
+            let b = PipelineTests.stats(CIImage(cgImage: p))
+            print("EDITOR nach Belichtung", b)
+            XCTAssertGreaterThan(b.mean, a.mean, "Belichtung wirkt nicht")
+        }
+        LibraryStore.shared.delete(m.item)
+    }
+
+    func testLooksAndLUTs() throws {
+        let img = CIImage(image: PipelineTests.sample())!
+        var p = EditParams()
+        p.auto = false
+        let base = PipelineTests.stats(Develop.tone(img, p, auto: []))
+        for l in FilmLook.allCases {
+            var q = p; q.apply(l)
+            let s = PipelineTests.stats(Develop.tone(img, q, auto: []))
+            print("LOOK", l.rawValue, s)
+            XCTAssertGreaterThan(s.mean, 0.05, "Look \(l.rawValue) macht das Bild schwarz")
+        }
+        let luts = LUTStore.shared.all.prefix(5)
+        XCTAssertFalse(luts.isEmpty, "Keine LUTs im Bundle")
+        for l in luts {
+            var q = p; q.lut = l.id
+            let s = PipelineTests.stats(Develop.tone(img, q, auto: []))
+            print("LUT", l.name, s)
+            XCTAssertGreaterThan(s.mean, 0.05)
+            XCTAssertNotEqual(s.mean, base.mean, accuracy: 0.0001)
+        }
+    }
+
+    func testRemoveWithLaMa() throws {
+        XCTAssertTrue(ModelKit.shared.available(.lama), "LaMa fehlt im Bundle")
+        let img = CIImage(image: PipelineTests.sample())!
+        var p = EditParams()
+        // Strich über das schwarze Quadrat (oben links, Koordinaten oben links normalisiert)
+        p.strokes = [Stroke(points: [CGPoint(x: 0.1, y: 0.2), CGPoint(x: 0.16, y: 0.2), CGPoint(x: 0.13, y: 0.22)], radius: 0.05)]
+        let t = Date()
+        let out = AITools.apply(img, p, masks: nil)
+        print("LAMA Zeit", Date().timeIntervalSince(t))
+        // Bereich des Quadrats: in Core-Image-Koordinaten unten links
+        let e = img.extent
+        let square = CGRect(x: e.width * 0.1 + 10, y: e.height - e.height * 0.15 - 50, width: 40, height: 40)
+        let before = PipelineTests.stats(img.cropped(to: square))
+        let after = PipelineTests.stats(out.cropped(to: square))
+        let whole = PipelineTests.stats(out)
+        print("LAMA vorher", before, "nachher", after, "ganz", whole)
+        XCTAssertGreaterThan(after.mean, before.mean + 0.2, "Quadrat wurde nicht entfernt")
+        XCTAssertGreaterThan(whole.mean, 0.2)
+    }
+
+    func testUpscaleWithESRGAN() throws {
+        XCTAssertTrue(ModelKit.shared.available(.esrgan), "Real-ESRGAN fehlt im Bundle")
+        let img = CIImage(image: PipelineTests.sample(300, 225))!
+        let t = Date()
+        let out = try XCTUnwrap(ModelKit.shared.upscale(img), "Hochrechnen liefert nichts")
+        print("ESRGAN Zeit", Date().timeIntervalSince(t), "Größe", out.extent)
+        XCTAssertEqual(out.extent.width, 1200, accuracy: 4)
+        let a = PipelineTests.stats(img), b = PipelineTests.stats(out)
+        print("ESRGAN vorher", a, "nachher", b)
+        XCTAssertEqual(a.mean, b.mean, accuracy: 0.12, "Farben nach dem Hochrechnen falsch")
+    }
+
+    func testDepthAndPortraitBlur() throws {
+        XCTAssertTrue(ModelKit.shared.available(.depth), "Depth fehlt im Bundle")
+        let img = CIImage(image: PipelineTests.sample())!
+        let d = try XCTUnwrap(ModelKit.shared.depth(img), "Keine Tiefe")
+        let top = PipelineTests.stats(d.cropped(to: CGRect(x: 0, y: d.extent.height * 0.85, width: d.extent.width, height: d.extent.height * 0.15)))
+        let bottom = PipelineTests.stats(d.cropped(to: CGRect(x: 0, y: 0, width: d.extent.width, height: d.extent.height * 0.15)))
+        print("DEPTH oben", top, "unten", bottom, "Größe", d.extent)
+        XCTAssertEqual(d.extent.size, img.extent.size)
+        let masks = AITools.masks(for: img)
+        print("MASKS person", masks.person != nil, "instances", masks.instances, "sky", masks.sky != nil, "depth", masks.depth != nil)
+        var p = EditParams()
+        p.aiBlur = 1
+        let out = AITools.apply(img, p, masks: masks)
+        XCTAssertGreaterThan(PipelineTests.stats(out).mean, 0.1)
+    }
+
+    func testMerges() throws {
+        let a = CIImage(image: PipelineTests.sample())!
+        let b = a.applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: 8]).cropped(to: a.extent)
+        let stack = try XCTUnwrap(Merge.focusStack([b, a]))
+        print("STACK", PipelineTests.stats(stack))
+        let fuse = try XCTUnwrap(Merge.exposureFuse([a.applyingFilter("CIExposureAdjust", parameters: [kCIInputEVKey: -1]), a, a.applyingFilter("CIExposureAdjust", parameters: [kCIInputEVKey: 1])]))
+        print("FUSE", PipelineTests.stats(fuse))
+        XCTAssertNotNil(Merge.jpeg(fuse))
+        let planet = AITools.planet(a)
+        print("PLANET", PipelineTests.stats(planet), planet.extent)
+        XCTAssertEqual(planet.extent, a.extent)
+    }
+}

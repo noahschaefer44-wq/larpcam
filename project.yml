@@ -25,6 +25,9 @@ targets:
       - path: LarpCam/MLModels
         type: folder
         buildPhase: resources
+    scheme:
+      testTargets:
+        - LarpCamTests
     dependencies:
       - package: StableDiffusion
         product: StableDiffusion
@@ -50,3 +53,15 @@ targets:
         INFOPLIST_KEY_UIStatusBarStyle: UIStatusBarStyleLightContent
         INFOPLIST_KEY_UIUserInterfaceStyle: Dark
         INFOPLIST_KEY_LSSupportsOpeningDocumentsInPlace: YES
+  LarpCamTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: LarpCamTests
+    dependencies:
+      - target: LarpCam
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_VERSION: "5.0"
+        PRODUCT_BUNDLE_IDENTIFIER: app.larpcam.tests
