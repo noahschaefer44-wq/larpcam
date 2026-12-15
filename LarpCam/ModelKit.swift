@@ -80,6 +80,19 @@ final class ModelKit {
               let value = out.featureValue(for: name),
               var result = ModelKit.image(value, normalize: false) else { ModelKit.log("inpaint: Vorhersage fehlgeschlagen"); return nil }
         ModelKit.log("inpaint box \(box) region \(region) mask \(mask.extent) img \(e)")
+        if ModelKit.debug, let ma = fm.multiArrayValue, let ia = fi.multiArrayValue {
+            let mp = ma.dataPointer.bindMemory(to: Float.self, capacity: ma.count)
+            let ip = ia.dataPointer.bindMemory(to: Float.self, capacity: ia.count)
+            var sum: Float = 0
+            for i in 0..<ma.count { sum += mp[i] }
+            // Mitte der Box in Modell-Pixeln (Zeile von oben)
+            let cx = Int((box.midX - region.minX) * k), cy = side - 1 - Int((box.midY - region.minY) * k)
+            ModelKit.log("inpaint maskSum \(sum) maskAtCenter \(mp[cy * side + cx]) imgAtCenter \(ip[cy * side + cx]) resultExtent \(result.extent) type \(ma.dataType.rawValue) \(ia.dataType.rawValue)")
+            if let o = value.multiArrayValue {
+                let op = o.dataPointer.bindMemory(to: Float.self, capacity: o.count)
+                ModelKit.log("inpaint outAtCenter \(op[cy * side + cx]) \(op[side * side + cy * side + cx])")
+            }
+        }
         let r = result.extent
         result = result.transformed(by: CGAffineTransform(scaleX: s / r.width, y: s / r.height))
             .transformed(by: CGAffineTransform(translationX: region.minX, y: region.minY))
