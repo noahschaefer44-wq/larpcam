@@ -10,6 +10,9 @@ final class EditorModel: ObservableObject {
     @Published var report: AutoReport?
     @Published var analyzing = false
     @Published var lookThumbs: [FilmLook: UIImage] = [:]
+    @Published var lutThumbs: [String: UIImage] = [:]
+    private var lutBase: CIImage?
+    private var lutPending = Set<String>()
     @Published var aiCrop: CGRect?
     let capturedKeystone: Double?
 
@@ -114,6 +117,32 @@ final class EditorModel: ObservableObject {
         }
     }
 
+    /// Vorschaubild einer LUT auf dem echten Foto, wird bei Bedarf erzeugt
+    func requestLUTThumb(_ id: String) {
+        guard lutThumbs[id] == nil, !lutPending.contains(id) else { return }
+        lutPending.insert(id)
+        var p = params
+        p.lut = nil
+        p.look = .natural
+        p.frame = .plain
+        p.dateStamp = false
+        queue.async {
+            if self.lutBase == nil, let proxy = self.proxy {
+                let small = Composer.downscaled(proxy, maxSide: 200)
+                let geo = Develop.geometry(small, p)
+                let base = Develop.tone(geo, p, auto: p.auto ? geo.autoAdjustmentFilters(options: [.redEye: false]) : [])
+                if let cg = Composer.ctx.createCGImage(base, from: base.extent) { self.lutBase = CIImage(cgImage: cg) }
+            }
+            guard let base = self.lutBase else { return }
+            let out = LUTStore.shared.apply(id, amount: 1, to: base)
+            guard let cg = Composer.ctx.createCGImage(out, from: out.extent) else { return }
+            DispatchQueue.main.async {
+                self.lutThumbs[id] = UIImage(cgImage: cg)
+                self.lutPending.remove(id)
+            }
+        }
+    }
+
     /// Volle Auflösung inklusive Rahmen als JPEG
     func export() async -> Data? {
         let p = params
@@ -207,7 +236,7 @@ struct EditorScreen: View {
                 .frame(height: 28)
 
             toolArea
-                .frame(height: 148)
+                .frame(height: 180)
 
             tabBar
                 .padding(.horizontal, 12)
@@ -423,48 +452,119 @@ struct ValueSlider: View {
 
 struct LooksTool: View {
     @ObservedObject var m: EditorModel
+    @ObservedObject private var store = LUTStore.shared
+    @State private var luts = false
+    @State private var category = LUTStore.shared.categories.first ?? ""
+    @State private var importing = false
+    @State private var message: String?
 
     var body: some View {
-        VStack(spacing: 12) {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    ForEach(FilmLook.allCases) { l in
-                        let on = m.params.look == l
-                        Button { m.params.apply(l) } label: {
-                            VStack(spacing: 4) {
-                                Group {
-                                    if let t = m.lookThumbs[l] {
-                                        Image(uiImage: t).resizable().scaledToFill()
-                                    } else {
-                                        Palette.s1
-                                    }
-                                }
-                                .frame(width: 60, height: 68)
-                                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                    .stroke(on ? Palette.acc : Color.clear, lineWidth: 2))
-                                Text(l.rawValue)
-                                    .font(.system(size: 11, weight: .medium))
-                                    .foregroundStyle(on ? Palette.acc : Palette.sec)
-                                    .lineLimit(1)
+        VStack(spacing: 10) {
+            HStack(spacing: 8) {
+                segment("Bildsucher", on: !luts) { luts = false }
+                segment("Film-LUTs", on: luts) { luts = true }
+                Spacer()
+                if luts {
+                    Button { importing = true } label: {
+                        Label("Importieren", systemImage: "square.and.arrow.down")
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(Palette.ink)
+                            .padding(.horizontal, 12)
+                            .frame(height: 28)
+                    }
+                    .glass(Capsule())
+                }
+            }
+            .padding(.horizontal, 16)
+
+            if luts {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(store.categories, id: \.self) { c in
+                            Button { category = c } label: {
+                                Text(c)
+                                    .font(.system(size: 12, weight: .medium))
+                                    .foregroundStyle(category == c ? Palette.acc : Palette.mut)
+                                    .padding(.horizontal, 8)
+                                    .frame(height: 22)
                             }
                         }
-                        .buttonStyle(PressStyle())
                     }
+                    .padding(.horizontal, 12)
                 }
-                .padding(.horizontal, 16)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    LazyHStack(spacing: 8) {
+                        thumb(name: "Ohne", image: m.lookThumbs[.natural], on: m.params.lut == nil) { m.params.lut = nil }
+                        ForEach(store.all.filter { $0.category == category }) { l in
+                            thumb(name: l.name, image: m.lutThumbs[l.id], on: m.params.lut == l.id) {
+                                m.params.lut = l.id
+                                m.params.lutAmount = 1
+                            }
+                            .onAppear { m.requestLUTThumb(l.id) }
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                }
+                .frame(height: 70)
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(FilmLook.allCases) { l in
+                            thumb(name: l.rawValue, image: m.lookThumbs[l], on: m.params.look == l) { m.params.apply(l) }
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                }
+                .frame(height: 70)
             }
-            if m.params.look != .natural {
+
+            if luts ? m.params.lut != nil : m.params.look != .natural {
                 HStack(spacing: 12) {
                     Text("Stärke")
                         .font(.system(size: 13))
                         .foregroundStyle(Palette.sec)
-                    ValueSlider(value: $m.params.lookAmount, range: 0...1)
+                    ValueSlider(value: luts ? $m.params.lutAmount : $m.params.lookAmount, range: 0...1)
                 }
                 .padding(.horizontal, 24)
             }
         }
-        .padding(.top, 4)
+        .lutImporter(isPresented: $importing, message: $message) { info in
+            category = info.category
+            m.params.lut = info.id
+        }
+        .alert(message ?? "", isPresented: Binding(get: { message != nil }, set: { if !$0 { message = nil } })) {
+            Button("OK", role: .cancel) {}
+        }
+    }
+
+    private func segment(_ t: String, on: Bool, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(t)
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(on ? Palette.acc : Palette.sec)
+                .padding(.horizontal, 12)
+                .frame(height: 28)
+        }
+        .glass(Capsule())
+    }
+
+    private func thumb(name: String, image: UIImage?, on: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 4) {
+                Group {
+                    if let image { Image(uiImage: image).resizable().scaledToFill() } else { Palette.s1 }
+                }
+                .frame(width: 52, height: 52)
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(on ? Palette.acc : Color.clear, lineWidth: 2))
+                Text(name)
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(on ? Palette.acc : Palette.sec)
+                    .lineLimit(1)
+                    .frame(width: 60)
+            }
+        }
+        .buttonStyle(PressStyle())
     }
 }
 

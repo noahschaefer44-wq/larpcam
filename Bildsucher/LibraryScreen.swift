@@ -5,20 +5,26 @@ struct LibraryScreen: View {
     @ObservedObject private var store = LibraryStore.shared
     @Environment(\.dismiss) private var dismiss
     @State private var open: LibraryItem?
+    @State private var about = false
 
     private let columns = [GridItem(.flexible(), spacing: 2), GridItem(.flexible(), spacing: 2), GridItem(.flexible(), spacing: 2)]
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(alignment: .firstTextBaseline) {
-                Text("Bibliothek")
-                    .font(.system(size: 28, weight: .semibold))
-                    .foregroundStyle(Palette.ink)
-                Text("\(store.items.count)")
-                    .font(.system(size: 15))
-                    .monospacedDigit()
-                    .foregroundStyle(Palette.mut)
+            HStack(alignment: .center, spacing: 12) {
+                BrandMark(size: 30)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text("Bibliothek")
+                        .font(.system(size: 24, weight: .semibold))
+                        .foregroundStyle(Palette.ink)
+                    Text(store.items.count == 1 ? "1 Foto" : "\(store.items.count) Fotos")
+                        .font(.system(size: 13))
+                        .monospacedDigit()
+                        .foregroundStyle(Palette.mut)
+                }
                 Spacer()
+                GlassIcon(symbol: "info", size: 40) { about = true }
+                    .accessibilityLabel("Über Bildsucher")
                 GlassIcon(symbol: "xmark", size: 40) { dismiss() }
                     .accessibilityLabel("Schließen")
             }
@@ -28,7 +34,8 @@ struct LibraryScreen: View {
 
             if store.items.isEmpty {
                 Spacer()
-                VStack(spacing: 8) {
+                VStack(spacing: 12) {
+                    BrandMark(size: 56)
                     Text("Noch keine Fotos")
                         .font(.system(size: 17, weight: .medium))
                         .foregroundStyle(Palette.ink)
@@ -78,6 +85,7 @@ struct LibraryScreen: View {
             }
         }
         .background(Palette.bg.ignoresSafeArea())
+        .sheet(isPresented: $about) { AboutView() }
         .fullScreenCover(item: $open) { item in
             EditorScreen(item: item) { open = nil }
         }

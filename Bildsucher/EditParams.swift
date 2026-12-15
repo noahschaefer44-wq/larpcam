@@ -68,6 +68,8 @@ struct EditParams: Codable, Equatable {
     // Look
     var look: FilmLook = .natural
     var lookAmount: Double = 1
+    var lut: String?
+    var lutAmount: Double = 1
 
     // Licht (−1 bis 1)
     var exposure: Double = 0

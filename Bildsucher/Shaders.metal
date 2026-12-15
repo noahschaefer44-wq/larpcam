@@ -72,10 +72,11 @@ fragment float4 overlayFragment(VOut in [[stage_in]], constant OverlayUniforms& 
         db = min(db, min(segDist(px, br, br - float2(L, 0)), segDist(px, br, br - float2(0, L))));
         c = over(c, u.aligned > 0.5 ? acc : ink, stroke(db, (u.aligned > 0.5 ? 4.0 : 3.0) * k));
 
-        // Pfeil vom Motiv zum Zielpunkt
+        // Pfeil vom Motiv zum Zielpunkt, verschwindet sobald alles passt
         float2 s = u.subject * u.size, t = u.target * u.size;
         float len = length(t - s);
-        if (len > 24.0 * k) {
+        bool guiding = u.aligned < 0.5;
+        if (guiding && len > 24.0 * k) {
             float2 dir = (t - s) / len, nrm = float2(-dir.y, dir.x);
             float2 a = s + dir * 14.0 * k, e = t - dir * 10.0 * k;
             float da = segDist(px, a, e);
@@ -83,8 +84,10 @@ fragment float4 overlayFragment(VOut in [[stage_in]], constant OverlayUniforms& 
             da = min(da, segDist(px, e, e - dir * 9.0 * k - nrm * 6.0 * k));
             c = over(c, ink, stroke(da, 2.0 * k));
         }
-        c = over(c, ink, stroke(abs(length(px - s) - 10.0 * k), 2.0 * k));
-        c = over(c, acc, 1.0 - smoothstep(5.0 * k - 0.75, 5.0 * k + 0.75, length(px - t)));
+        if (guiding && len > 24.0 * k) {
+            c = over(c, ink, stroke(abs(length(px - s) - 10.0 * k), 2.0 * k));
+            c = over(c, acc, 1.0 - smoothstep(5.0 * k - 0.75, 5.0 * k + 0.75, length(px - t)));
+        }
     }
 
     // Wasserwaage: bleibt parallel zum echten Horizont, rot wenn gerade

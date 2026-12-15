@@ -28,6 +28,20 @@ final class LibraryStore: ObservableObject {
         load()
     }
 
+    /// Liest auch ältere Bearbeitungen: fehlende Felder bekommen ihren Standardwert
+    static func decode(_ data: Data) -> LibraryItem? {
+        if let item = try? JSONDecoder().decode(LibraryItem.self, from: data) { return item }
+        guard var json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let defData = try? JSONEncoder().encode(EditParams()),
+              var defaults = (try? JSONSerialization.jsonObject(with: defData)) as? [String: Any] else { return nil }
+        if let old = json["params"] as? [String: Any] {
+            for (k, v) in old { defaults[k] = v }
+        }
+        json["params"] = defaults
+        guard let merged = try? JSONSerialization.data(withJSONObject: json) else { return nil }
+        return try? JSONDecoder().decode(LibraryItem.self, from: merged)
+    }
+
     func dir(_ id: UUID) -> URL { root.appendingPathComponent(id.uuidString, isDirectory: true) }
 
     func load() {
@@ -36,7 +50,7 @@ final class LibraryStore: ObservableObject {
         var t: [UUID: UIImage] = [:]
         for d in dirs {
             guard let data = try? Data(contentsOf: d.appendingPathComponent("item.json")),
-                  let item = try? JSONDecoder().decode(LibraryItem.self, from: data) else { continue }
+                  let item = LibraryStore.decode(data) else { continue }
             list.append(item)
             if let img = UIImage(contentsOfFile: d.appendingPathComponent("thumb.jpg").path) { t[item.id] = img }
         }

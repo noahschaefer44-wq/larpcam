@@ -2,27 +2,23 @@ import Vision
 import CoreML
 import CoreImage
 
-/// Bewertet, wie schön ein Bild ist: −1 (misslungen) bis 1 (sehr schön)
-protocol AestheticScorer {
-    func score(_ image: CGImage) async -> Float?
+/// Ergebnis des KI-Ensembles. Alle Werte −1 (misslungen) bis 1 (sehr schön).
+struct AestheticResult: Equatable {
+    var score: Float
+    var apple: Float?
+    var nima: Float?
+    var technical: Float?
+    /// Apple hält das Bild für ein reines Gebrauchsfoto (Dokument, Quittung, Bildschirm)
+    var utility = false
 }
 
-/// Apples Ästhetik-Modell aus Vision, läuft auf der Neural Engine
-struct AppleScorer: AestheticScorer {
-    func score(_ image: CGImage) async -> Float? {
-        let req = CalculateImageAestheticsScoresRequest()
-        return try? await req.perform(on: image).overallScore
-    }
-}
-
-/// Eigenes NIMA-Modell (Neural Image Assessment) als Core-ML-Datei.
-/// Liegt `NIMA.mlmodel` im Projekt, wird es statt Apples Modell benutzt.
-/// Erwartet ein Bild als Eingabe und 10 Wahrscheinlichkeiten (Noten 1 bis 10) als Ausgabe.
-final class NIMAScorer: AestheticScorer {
+/// NIMA (Neural Image Assessment, MobileNet) als Core-ML-Modell auf der Neural Engine.
+/// Gibt 10 Wahrscheinlichkeiten für die Noten 1 bis 10 aus.
+final class NIMAModel {
     private let model: VNCoreMLModel
 
-    init?() {
-        guard let url = Bundle.main.url(forResource: "NIMA", withExtension: "mlmodelc") else { return nil }
+    init?(_ name: String) {
+        guard let url = Bundle.main.url(forResource: name, withExtension: "mlmodelc") else { return nil }
         let config = MLModelConfiguration()
         config.computeUnits = .all
         guard let ml = try? MLModel(contentsOf: url, configuration: config),
@@ -30,7 +26,8 @@ final class NIMAScorer: AestheticScorer {
         model = vn
     }
 
-    func score(_ image: CGImage) async -> Float? {
+    /// Mittlere Note 1 bis 10
+    func mean(_ image: CGImage) -> Float? {
         let req = VNCoreMLRequest(model: model)
         req.imageCropAndScaleOption = .scaleFill
         try? VNImageRequestHandler(cgImage: image, options: [:]).perform([req])
@@ -42,22 +39,50 @@ final class NIMAScorer: AestheticScorer {
             mean += p * Float(i + 1)
             sum += p
         }
-        mean /= max(1e-6, sum)
-        return (mean - 5.5) / 4.5
+        return mean / max(1e-6, sum)
     }
 }
 
+/// Drei Modelle bewerten gemeinsam: Apples Ästhetik-Modell, NIMA Ästhetik und NIMA Technik
+/// (Schärfe, Rauschen, Belichtungsfehler)
 enum Aesthetics {
-    static let scorer: AestheticScorer = (NIMAScorer() as AestheticScorer?) ?? AppleScorer()
-    static var modelName: String { scorer is NIMAScorer ? "NIMA" : "Apple Vision" }
+    static let nima = NIMAModel("NIMA")
+    static let technical = NIMAModel("NIMATechnical")
+
+    static var modelName: String {
+        nima != nil ? "Apple Vision + NIMA" : "Apple Vision"
+    }
+
+    /// NIMA-Noten liegen meist zwischen 3,5 und 6,5, daher auf −1 bis 1 gestreckt
+    private static func norm(_ mean: Float) -> Float { max(-1, min(1, (mean - 5) / 1.5)) }
+
+    static func evaluate(_ cg: CGImage) async -> AestheticResult? {
+        var apple: Float?
+        var utility = false
+        let req = CalculateImageAestheticsScoresRequest()
+        if let r = try? await req.perform(on: cg) {
+            apple = r.overallScore
+            utility = r.isUtility
+        }
+        let n = nima?.mean(cg).map(norm)
+        let t = technical?.mean(cg).map(norm)
+        var parts: [(Float, Float)] = []
+        if let apple { parts.append((apple, 0.45)) }
+        if let n { parts.append((n, 0.4)) }
+        if let t { parts.append((t, 0.15)) }
+        guard !parts.isEmpty else { return nil }
+        let w = parts.map { $0.1 }.reduce(0, +)
+        let s = parts.map { $0.0 * $0.1 }.reduce(0, +) / w
+        return AestheticResult(score: s, apple: apple, nima: n, technical: t, utility: utility)
+    }
 
     static func score(_ image: CIImage) async -> Float? {
         let small = Composer.downscaled(Composer.origin(image), maxSide: 512)
         guard let cg = Composer.ctx.createCGImage(small, from: small.extent) else { return nil }
-        return await scorer.score(cg)
+        return await evaluate(cg)?.score
     }
 
     static func score(_ cg: CGImage) async -> Float? {
-        await scorer.score(cg)
+        await evaluate(cg)?.score
     }
 }

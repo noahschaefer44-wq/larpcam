@@ -34,6 +34,10 @@ final class CameraModel: NSObject, ObservableObject {
     @Published var aligned = false
     @Published var denied = false
     @Published var look: FilmLook = .natural
+    @Published var lut: String?
+    /// Die KI findet hier kein lohnendes Motiv
+    @Published var weakScene = false
+    @Published var adviceMutedUntil = Date.distantPast
     @Published var job: LibraryItem?
     @Published var busyCapture = false
 
@@ -82,6 +86,9 @@ final class CameraModel: NSObject, ObservableObject {
     private var vis = Composer.full
     private var wantedFrame: CGRect??
     private var currentPose: Pose?
+    private var cropScore: CGFloat = -10
+    private var lowStreak = 0
+    private var highStreak = 0
 
     // Aufnahme
     private var rawData: Data?
@@ -293,6 +300,7 @@ final class CameraModel: NSObject, ObservableObject {
 
     /// EV-Empfehlung mit einem Tipp übernehmen
     func applyAdvice() {
+        adviceMutedUntil = Date().addingTimeInterval(4)
         setBias(max(-2, min(2, bias + advice.ev)))
         if advice.flash && photoOut.supportedFlashModes.contains(.auto) { flash = .auto }
     }
@@ -413,6 +421,7 @@ final class CameraModel: NSObject, ObservableObject {
         var params = EditParams()
         params.aspect = aspect
         params.apply(look)
+        params.lut = lut
         if !flat, abs(pitch) >= 1.5, abs(pitch) <= 20, !front { params.keystone = pitch }
         if let d = device {
             params.fov = Double(d.activeFormat.videoFieldOfView)
@@ -470,11 +479,12 @@ final class CameraModel: NSObject, ObservableObject {
             scene = SceneAnalyzer.analyze(small, pose: true)
             if frameRect == nil {
                 if let info = scene {
-                    rawCrop = CropEngine.ranked(info, limit: 1).first ?? Composer.full
+                    rawCrop = choose(info)
                     startTracker(toFull(info.box))
                     trackingFrame = false
                 } else {
                     rawCrop = nil
+                    cropScore = -10
                     tracker = nil
                 }
             }
@@ -508,7 +518,7 @@ final class CameraModel: NSObject, ObservableObject {
 
         let d = device
         DispatchQueue.main.async {
-            self.plan = smoothed
+            self.plan = self.weakScene && self.userFrame == nil ? nil : smoothed
             if self.userFrame != nil, let f = currentFrame { self.userFrame = f }
             self.personBox = personBox
             if self.mode == .pose { self.poseResult = poseRes }
@@ -526,13 +536,46 @@ final class CameraModel: NSObject, ObservableObject {
             if let cg = Composer.ctx.createCGImage(small, from: small.extent) {
                 lastScore = now
                 scoring = true
+                let hasPerson = scene.map { $0.kind != .object } ?? false
+                let hasSubject = scene != nil
                 Task {
-                    let s = await Aesthetics.score(cg)
-                    await MainActor.run { self.liveScore = s }
-                    self.analysisQ.async { self.scoring = false }
+                    let r = await Aesthetics.evaluate(cg)
+                    self.analysisQ.async {
+                        self.scoring = false
+                        // Schwache Szene: niedrige Wertung mehrmals hintereinander, kein Mensch im Bild
+                        let s = r?.score ?? 0
+                        if !hasPerson && (s < -0.2 || !hasSubject) { self.lowStreak += 1; self.highStreak = 0 }
+                        else if s > -0.05 || hasPerson { self.highStreak += 1; self.lowStreak = 0 }
+                        let weak: Bool? = self.lowStreak >= 2 ? true : (self.highStreak >= 1 ? false : nil)
+                        DispatchQueue.main.async {
+                            self.liveScore = r?.score
+                            if let weak, weak != self.weakScene { self.weakScene = weak }
+                        }
+                    }
                 }
             }
         }
+    }
+
+    /// Wählt den Ausschnitt mit Hysterese: Ein neuer Vorschlag ersetzt den alten nur,
+    /// wenn er deutlich besser ist. Ist das aktuelle Bild schon fast so gut, bleibt es ganz.
+    private func choose(_ info: SceneInfo) -> CGRect {
+        let best = CropEngine.ranked(info, limit: 1).first ?? Composer.full
+        let bestScore = CropEngine.score(best, info)
+        let fullScore = CropEngine.score(Composer.full, info)
+        if fullScore >= bestScore - 0.12 {
+            cropScore = fullScore
+            return Composer.full
+        }
+        if let current = rawCrop {
+            let cur = CropEngine.score(current, info)
+            if cur > -9 && bestScore < cur + 0.15 {
+                cropScore = cur
+                return current
+            }
+        }
+        cropScore = bestScore
+        return best
     }
 
     private func startTracker(_ full: CGRect) {

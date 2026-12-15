@@ -9,6 +9,7 @@ struct ExposureAdvice: Equatable {
     var backlit = false
     var flash = false
     var ev: Float = 0             // empfohlene Korrektur in Drittelstufen
+    var hist: [Float] = []        // 64 Stufen
 
     var evLabel: String? {
         guard abs(ev) >= 0.3 else { return nil }
@@ -95,6 +96,7 @@ enum ExposureMeter {
         }
         if a.mean < 0.1 { a.flash = true }
         a.ev = (ev * 3).rounded() / 3
+        a.hist = (0..<64).map { i in Float(hist[(i * 4)..<(i * 4 + 4)].reduce(0, +)) / Float(n) }
         return a
     }
 }

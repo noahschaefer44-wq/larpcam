@@ -7,15 +7,22 @@ targets:
   Bildsucher:
     type: application
     platform: iOS
-    sources: [Bildsucher]
+    sources:
+      - path: Bildsucher
+        excludes:
+          - "LUTs/**"
+      - path: Bildsucher/LUTs
+        type: folder
+        buildPhase: resources
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.bildsucher.camera
         PRODUCT_NAME: Bildsucher
         SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "1"
-        MARKETING_VERSION: "1.0"
-        CURRENT_PROJECT_VERSION: "1"
+        MARKETING_VERSION: "1.1"
+        CURRENT_PROJECT_VERSION: "2"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_CFBundleDisplayName: Bildsucher
         INFOPLIST_KEY_NSCameraUsageDescription: Der Bildsucher braucht die Kamera, um dir den besten Bildausschnitt zu zeigen.
@@ -24,3 +31,4 @@ targets:
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_UIStatusBarStyle: UIStatusBarStyleLightContent
         INFOPLIST_KEY_UIUserInterfaceStyle: Dark
+        INFOPLIST_KEY_LSSupportsOpeningDocumentsInPlace: YES

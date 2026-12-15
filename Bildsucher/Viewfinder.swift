@@ -29,7 +29,14 @@ final class ViewfinderRenderer: NSObject, MTKViewDelegate {
 
     var uniforms = OverlayUniforms()
     var look: FilmLook = .natural {
-        didSet { if look != oldValue { lut = look.filter() } }
+        didSet { if look != oldValue { refreshLUT() } }
+    }
+    var lutID: String? {
+        didSet { if lutID != oldValue { refreshLUT() } }
+    }
+
+    private func refreshLUT() {
+        lut = lutID.flatMap { LUTStore.shared.filter($0) } ?? look.filter()
     }
 
     init?(device: MTLDevice) {
@@ -114,6 +121,7 @@ struct MetalViewfinder: UIViewRepresentable {
     let roll: Double
     let showLevel: Bool
     let look: FilmLook
+    let lutID: String?
     let aligned: Bool
 
     func makeUIView(context: Context) -> MTKView {
@@ -142,5 +150,6 @@ struct MetalViewfinder: UIViewRepresentable {
         u.aligned = aligned ? 1 : 0
         renderer.uniforms = u
         renderer.look = look
+        renderer.lutID = lutID
     }
 }

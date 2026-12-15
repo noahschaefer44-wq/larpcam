@@ -13,6 +13,7 @@ struct CameraScreen: View {
     @State private var dragOrigin: CGRect?
     @State private var pinchBase: CGRect?
     @State private var poseCategory = "Stehen"
+    @State private var showLUTs = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -54,6 +55,9 @@ struct CameraScreen: View {
         }
         .sheet(isPresented: $showLibrary) {
             LibraryScreen()
+        }
+        .sheet(isPresented: $showLUTs) {
+            LUTList(selected: $cam.lut)
         }
         .animation(.easeOut(duration: 0.2), value: showControls)
         .animation(.easeOut(duration: 0.2), value: cam.mode)
@@ -113,7 +117,7 @@ struct CameraScreen: View {
                 deniedView
             } else if let r = cam.renderer {
                 MetalViewfinder(renderer: r, plan: cam.plan, roll: cam.roll, showLevel: !cam.flat,
-                                look: cam.look, aligned: cam.aligned)
+                                look: cam.look, lutID: cam.lut, aligned: cam.aligned)
             } else {
                 Color.black
             }
@@ -237,6 +241,9 @@ struct CameraScreen: View {
             return .text(cam.pitch > 0 ? "Weniger nach oben kippen" : "Weniger nach unten kippen")
         }
         if cam.mode == .frame && cam.userFrame == nil { return .text("Zieh einen Rahmen um dein Motiv") }
+        if cam.weakScene && cam.userFrame == nil && cam.mode == .auto {
+            return .text("Kein starkes Motiv, such einen anderen Blickwinkel")
+        }
         if let p = cam.plan {
             if p.zoom > 1.08 {
                 let target = cam.zoom * p.zoom
@@ -255,10 +262,10 @@ struct CameraScreen: View {
             guard let r = cam.poseResult else { return .text("Stell dich ganz ins Bild") }
             if r.score < 0.8 { return .text("Pose angleichen  \(Int(r.score * 100)) %") }
         }
-        if let ev = cam.advice.evLabel {
+        if let ev = cam.advice.evLabel, abs(cam.advice.ev) >= 0.5, Date() > cam.adviceMutedUntil {
             return .exposure((cam.advice.reason.map { $0 + "  " } ?? "") + ev)
         }
-        return .done(cam.aligned ? "Perfekt, auslösen" : "Fast, ruhig halten")
+        return .done(cam.aligned ? "Perfekt, auslösen" : "Passt so, auslösen")
     }
 
     private var coachPill: some View {
@@ -326,6 +333,20 @@ struct CameraScreen: View {
 
     private var controlsPanel: some View {
         VStack(spacing: 12) {
+            HStack(spacing: 12) {
+                Histogram(bins: cam.advice.hist)
+                    .frame(width: 120, height: 32)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("ISO \(Int(cam.iso.rounded()))  ·  \(Fmt.shutter(cam.shutter))")
+                    Text(cam.manual ? "Manuell" : "Automatik" + (cam.bias != 0 ? "  " + Fmt.signed(Double(cam.bias)) + " EV" : ""))
+                        .foregroundStyle(Palette.mut)
+                }
+                .font(.system(size: 12, weight: .medium))
+                .monospacedDigit()
+                .foregroundStyle(Palette.sec)
+                Spacer()
+            }
+            .padding(.horizontal, 20)
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
                     ForEach(CameraModel.Param.allCases) { p in
@@ -362,9 +383,21 @@ struct CameraScreen: View {
     private var lookRow: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
+                Button { showLUTs = true } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "camera.filters").font(.system(size: 13))
+                        Text(LUTStore.shared.info(cam.lut)?.name ?? "Film-LUTs")
+                            .lineLimit(1)
+                    }
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(cam.lut != nil ? Palette.onAcc : Palette.ink)
+                    .padding(.horizontal, 14)
+                    .frame(height: 36)
+                }
+                .glass(Capsule(), tint: cam.lut != nil ? Palette.acc : nil)
                 ForEach(FilmLook.allCases) { l in
-                    let on = cam.look == l
-                    Button { cam.look = l } label: {
+                    let on = cam.look == l && cam.lut == nil
+                    Button { cam.look = l; cam.lut = nil } label: {
                         Text(l.rawValue)
                             .font(.system(size: 14, weight: .medium))
                             .foregroundStyle(on ? Palette.onAcc : Palette.ink)
@@ -439,7 +472,7 @@ struct CameraScreen: View {
                             let on = cam.pose?.id == p.id
                             Button { cam.setPose(p) } label: {
                                 PoseThumb(pose: p)
-                                    .frame(width: 44, height: 60)
+                                    .frame(width: 52, height: 68)
                                     .background(on ? Palette.s2 : Palette.s1, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                                     .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
                                         .stroke(on ? Palette.acc : Color.clear, lineWidth: 1.5))
@@ -449,7 +482,7 @@ struct CameraScreen: View {
                     }
                     .padding(.horizontal, 16)
                 }
-                .frame(height: 60)
+                .frame(height: 68)
                 .onAppear { if let id = cam.pose?.id { proxy.scrollTo(id) } }
             }
         }
@@ -531,7 +564,69 @@ struct CameraScreen: View {
 
 // MARK: Posen zeichnen
 
-/// Zielpose als heller Umriss über dem Sucher. Passende Gliedmaßen werden gelb.
+/// Zeichnet eine Pose als Körper mit Volumen: Rumpf, Kopf, Gliedmaßen, Hände und Füße
+enum PoseFigure {
+    static let widths: [String: CGFloat] = [
+        "lu": 0.058, "ru": 0.058, "lf": 0.046, "rf": 0.046,
+        "lt": 0.082, "rt": 0.082, "ls": 0.064, "rs": 0.064
+    ]
+
+    static func draw(_ ctx: inout GraphicsContext, pose: Pose, h: CGFloat, map: (CGPoint) -> CGPoint,
+                     body: Color, highlight: Color? = nil, ok: Set<String> = []) {
+        func pt(_ k: String) -> CGPoint? { pose.joints[k].map(map) }
+        var shape = Path()
+        // Rumpf als gerundetes Viereck zwischen Schultern und Hüften
+        if let ls = pt("lS"), let rs = pt("rS"), let lh = pt("lH"), let rh = pt("rH") {
+            let pad = h * 0.012
+            var torso = Path()
+            torso.move(to: CGPoint(x: ls.x - pad, y: ls.y - pad))
+            torso.addQuadCurve(to: CGPoint(x: rs.x + pad, y: rs.y - pad), control: CGPoint(x: (ls.x + rs.x) / 2, y: ls.y - h * 0.03))
+            torso.addQuadCurve(to: CGPoint(x: rh.x + pad * 2, y: rh.y), control: CGPoint(x: rs.x - h * 0.01, y: (rs.y + rh.y) / 2))
+            torso.addQuadCurve(to: CGPoint(x: lh.x - pad * 2, y: lh.y), control: CGPoint(x: (lh.x + rh.x) / 2, y: lh.y + h * 0.04))
+            torso.addQuadCurve(to: CGPoint(x: ls.x - pad, y: ls.y - pad), control: CGPoint(x: ls.x + h * 0.01, y: (ls.y + lh.y) / 2))
+            torso.closeSubpath()
+            shape.addPath(torso)
+        }
+        // Hals und Kopf
+        if let head = pt("head"), let neck = pt("neck") {
+            shape.addPath(capsule(neck, CGPoint(x: head.x, y: head.y + h * 0.04), h * 0.045))
+            let r = h * 0.058
+            shape.addEllipse(in: CGRect(x: head.x - r * 0.86, y: head.y - r * 1.05, width: r * 1.72, height: r * 2.1))
+        }
+        // Gliedmaßen
+        var good = Path()
+        for (limb, a, b) in Pose.limbs {
+            guard let pa = pt(a), let pb = pt(b) else { continue }
+            let c = capsule(pa, pb, h * (widths[limb] ?? 0.05))
+            if highlight != nil && ok.contains(limb) { good.addPath(c) } else { shape.addPath(c) }
+        }
+        // Hände und Füße
+        for side in ["l", "r"] {
+            if let w = pt(side + "W") {
+                let r = h * 0.026
+                shape.addEllipse(in: CGRect(x: w.x - r, y: w.y - r, width: r * 2, height: r * 2.2))
+            }
+            if let a = pt(side + "A") {
+                let dir: CGFloat = side == "l" ? -1 : 1
+                shape.addEllipse(in: CGRect(x: a.x - h * 0.03 + dir * h * 0.012, y: a.y - h * 0.008, width: h * 0.06, height: h * 0.03))
+            }
+        }
+        ctx.fill(shape, with: .color(body))
+        if let highlight { ctx.fill(good, with: .color(highlight)) }
+    }
+
+    /// Gliedmaß als Kapsel zwischen zwei Gelenken
+    static func capsule(_ a: CGPoint, _ b: CGPoint, _ w: CGFloat) -> Path {
+        let dx = b.x - a.x, dy = b.y - a.y
+        let len = max(0.001, hypot(dx, dy))
+        let rect = CGRect(x: -w / 2, y: -w / 2, width: len + w, height: w)
+        let path = Path(roundedRect: rect, cornerRadius: w / 2)
+        let t = CGAffineTransform(translationX: a.x, y: a.y).rotated(by: atan2(dy, dx))
+        return path.applying(t)
+    }
+}
+
+/// Zielpose als heller Körper über dem Sucher. Passende Gliedmaßen werden gelb.
 struct PoseGhost: View {
     let pose: Pose
     let person: CGRect?
@@ -542,26 +637,10 @@ struct PoseGhost: View {
             let box = person ?? CGRect(x: 0.3, y: 0.14, width: 0.4, height: 0.74)
             let h = box.height * size.height
             let cx = box.midX * size.width, top = box.minY * size.height
-            func pt(_ k: String) -> CGPoint? {
-                pose.joints[k].map { CGPoint(x: cx + ($0.x - 0.5) * h, y: top + $0.y * h) }
-            }
-            let limbFor: [String: String] = [
-                "lS-lE": "lu", "lE-lW": "lf", "rS-rE": "ru", "rE-rW": "rf",
-                "lH-lK": "lt", "lK-lA": "ls", "rH-rK": "rt", "rK-rA": "rs"
-            ]
-            for (a, b) in Pose.bones {
-                guard let pa = pt(a), let pb = pt(b) else { continue }
-                var path = Path()
-                path.move(to: pa)
-                path.addLine(to: pb)
-                let good = limbFor[a + "-" + b].map { ok.contains($0) } ?? false
-                ctx.stroke(path, with: .color(good ? Palette.acc : Color.white.opacity(0.7)),
-                           style: StrokeStyle(lineWidth: 5, lineCap: .round))
-            }
-            if let head = pt("head") {
-                let r = h * 0.055
-                ctx.stroke(Path(ellipseIn: CGRect(x: head.x - r, y: head.y - r, width: r * 2, height: r * 2)),
-                           with: .color(.white.opacity(0.7)), lineWidth: 4)
+            ctx.drawLayer { layer in
+                layer.opacity = 0.42
+                PoseFigure.draw(&layer, pose: pose, h: h, map: { CGPoint(x: cx + ($0.x - 0.5) * h, y: top + $0.y * h) },
+                                body: .white, highlight: Palette.acc, ok: ok)
             }
         }
         .allowsHitTesting(false)
@@ -573,22 +652,10 @@ struct PoseThumb: View {
 
     var body: some View {
         Canvas { ctx, size in
-            let h = size.height * 0.84
-            let top = size.height * 0.08
-            func pt(_ k: String) -> CGPoint? {
-                pose.joints[k].map { CGPoint(x: size.width / 2 + ($0.x - 0.5) * h, y: top + $0.y * h) }
-            }
-            var path = Path()
-            for (a, b) in Pose.bones {
-                guard let pa = pt(a), let pb = pt(b) else { continue }
-                path.move(to: pa)
-                path.addLine(to: pb)
-            }
-            ctx.stroke(path, with: .color(Palette.ink), style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
-            if let head = pt("head") {
-                let r = h * 0.055
-                ctx.fill(Path(ellipseIn: CGRect(x: head.x - r, y: head.y - r, width: r * 2, height: r * 2)), with: .color(Palette.ink))
-            }
+            let h = size.height * 0.86
+            let top = size.height * 0.07
+            PoseFigure.draw(&ctx, pose: pose, h: h, map: { CGPoint(x: size.width / 2 + ($0.x - 0.5) * h, y: top + $0.y * h) },
+                            body: Palette.sec)
         }
     }
 }
