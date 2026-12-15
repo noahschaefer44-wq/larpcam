@@ -5,11 +5,14 @@ on:
     branches: [main]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: macos-15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Xcode-Projekt erzeugen
         run: |
@@ -36,7 +39,14 @@ jobs:
           cp -R build/Build/Products/Release-iphoneos/Bildsucher.app Payload/
           zip -qry Bildsucher.ipa Payload
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with:
           name: Bildsucher-ipa
           path: Bildsucher.ipa
+
+      - name: Als Release veröffentlichen
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="build-${{ github.run_number }}"
+          gh release create "$TAG" Bildsucher.ipa --repo "${{ github.repository }}" --title "Bildsucher Build ${{ github.run_number }}" --notes "Unsignierte IPA. Mit AltStore, Sideloadly oder TrollStore installieren." --latest
