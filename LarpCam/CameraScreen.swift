@@ -12,12 +12,17 @@ struct CameraScreen: View {
     @State private var focusPoint: CGPoint?
     @State private var poseCategory = PoseLibrary.roles.first ?? "Model"
     @State private var showLUTs = false
+    @State private var hud = true
+    @State private var showScanner = false
+    @StateObject private var voice = VoiceTrigger()
+    @State private var savedBrightness: CGFloat?
 
     var body: some View {
         VStack(spacing: 0) {
             topBar
                 .padding(.horizontal, 16)
                 .frame(height: 56)
+                .opacity(hud ? 1 : 0)
 
             GeometryReader { geo in
                 viewfinder(geo.size)
@@ -30,23 +35,37 @@ struct CameraScreen: View {
             Spacer(minLength: 8)
 
             Group {
-                if showControls {
+                if !hud || cam.controlsFullscreen {
+                    EmptyView()
+                } else if showControls {
                     controlsPanel
                 } else if cam.mode == .pose {
                     posePicker
+                } else {
+                    ModePanel(cam: cam, scan: { showScanner = true })
                 }
             }
             .transition(.opacity.combined(with: .move(edge: .bottom)))
 
             modeSwitcher
                 .padding(.top, 12)
+                .opacity(hud ? 1 : 0)
             bottomRow
                 .padding(.horizontal, 28)
                 .padding(.top, 16)
                 .padding(.bottom, 8)
         }
         .background(Palette.bg.ignoresSafeArea())
-        .onAppear { cam.start() }
+        .background(HardwareShutter { cam.trigger() })
+        .onAppear {
+            cam.start()
+            applyAmbient(true)
+        }
+        .onDisappear { applyAmbient(false) }
+        .onChange(of: settings.voice) { _, _ in applyAmbient(true) }
+        .onChange(of: settings.gps) { _, on in on ? LocationService.shared.start() : LocationService.shared.stop() }
+        .onChange(of: showScanner) { _, open in open ? cam.pause() : cam.resume() }
+        .sheet(isPresented: $showScanner) { TextScanSheet() }
         .onChange(of: cam.job?.id) { _, id in id == nil ? cam.resume() : cam.pause() }
         .onChange(of: showLibrary) { _, open in open ? cam.pause() : cam.resume() }
         .sensoryFeedback(.impact(weight: .light), trigger: cam.aligned) { _, now in now && settings.haptics }
@@ -56,7 +75,7 @@ struct CameraScreen: View {
         .sheet(isPresented: $showLibrary) {
             LibraryScreen()
         }
-        .sheet(isPresented: $showSettings) { SettingsScreen() }
+        .sheet(isPresented: $showSettings) { SettingsScreen(cam: cam) }
         .sheet(isPresented: $showLUTs) {
             LUTList(selected: $cam.lut)
         }
@@ -112,6 +131,41 @@ struct CameraScreen: View {
         }
     }
 
+    private var gridIndex: Int {
+        ["Aus", "Drittel", "Goldener Schnitt", "Diagonalen", "Kreuz", "Quadrat"].firstIndex(of: settings.grid) ?? 0
+    }
+
+    private var peakingOn: Bool {
+        settings.peaking && (cam.mode == .macro || (showControls && param == .focus) || cam.manual)
+    }
+
+    private var peakColor: CIColor {
+        switch settings.peakingColor {
+        case "Rot": return CIColor(red: 1, green: 0.2, blue: 0.2)
+        case "Blau": return CIColor(red: 0.2, green: 0.6, blue: 1)
+        case "Weiß": return CIColor(red: 1, green: 1, blue: 1)
+        default: return CIColor(red: 1, green: 0.84, blue: 0.04)
+        }
+    }
+
+    /// Helligkeit, Stimme und Ort nur solange die Kamera offen ist
+    private func applyAmbient(_ on: Bool) {
+        if on && settings.brightnessBoost {
+            if savedBrightness == nil { savedBrightness = UIScreen.main.brightness }
+            UIScreen.main.brightness = 1
+        } else if let b = savedBrightness {
+            UIScreen.main.brightness = b
+            savedBrightness = nil
+        }
+        if on && settings.voice {
+            voice.onTrigger = { cam.trigger() }
+            voice.start()
+        } else {
+            voice.stop()
+        }
+        if on && settings.gps { LocationService.shared.start() } else { LocationService.shared.stop() }
+    }
+
     private var flashIcon: String {
         switch cam.flash {
         case .on: return "bolt.fill"
@@ -127,10 +181,60 @@ struct CameraScreen: View {
             if cam.denied {
                 deniedView
             } else if let r = cam.renderer {
-                MetalViewfinder(renderer: r, plan: cam.plan, roll: cam.roll, showLevel: !cam.flat && settings.showLevel,
-                                look: cam.look, lutID: cam.lut, aligned: cam.aligned)
+                MetalViewfinder(renderer: r, plan: cam.plan, roll: cam.roll, showLevel: !cam.flat && settings.showLevel && hud,
+                                look: cam.look, lutID: cam.lut, aligned: cam.aligned,
+                                grid: gridIndex, peaking: peakingOn, peakColor: peakColor,
+                                zebra: settings.zebra, zebraLevel: settings.zebraLevel, falseColor: settings.falseColor,
+                                fps: settings.dimUI ? 30 : 60)
             } else {
                 Color.black
+            }
+
+            if let first = cam.doubleFirst {
+                Image(uiImage: first)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: size.width, height: size.height)
+                    .clipped()
+                    .opacity(0.4)
+                    .blendMode(.screen)
+                    .allowsHitTesting(false)
+            }
+
+            if cam.mode == .pet {
+                ForEach(Array(cam.petEyes.enumerated()), id: \.offset) { _, e in
+                    Circle()
+                        .stroke(Palette.acc, lineWidth: 1.5)
+                        .frame(width: 18, height: 18)
+                        .position(x: e.x * size.width, y: e.y * size.height)
+                }
+                .allowsHitTesting(false)
+                if cam.petEyes.isEmpty, let b = cam.petBox {
+                    RoundedRectangle(cornerRadius: 6)
+                        .stroke(Palette.ink.opacity(0.6), lineWidth: 1)
+                        .frame(width: b.width * size.width, height: b.height * size.height)
+                        .position(x: b.midX * size.width, y: b.midY * size.height)
+                        .allowsHitTesting(false)
+                }
+            }
+
+            if cam.mode == .food {
+                FoodAngle(angle: cam.downAngle, target: cam.foodTarget)
+                    .allowsHitTesting(false)
+            }
+
+            if cam.mode == .text {
+                Button { showScanner = true } label: {
+                    VStack(spacing: 8) {
+                        Image(systemName: "text.viewfinder").font(.system(size: 28, weight: .regular))
+                        Text("Text, QR und Codes scannen")
+                            .font(.system(size: 15, weight: .medium))
+                    }
+                    .foregroundStyle(Palette.ink)
+                    .padding(20)
+                }
+                .buttonStyle(PressStyle())
+                .glass(RoundedRectangle(cornerRadius: 20, style: .continuous))
             }
 
             if cam.mode == .pose, let p = cam.pose {
@@ -157,11 +261,39 @@ struct CameraScreen: View {
                     .allowsHitTesting(false)
             }
 
-            VStack(spacing: 0) {
+            VStack(spacing: 8) {
                 HStack(alignment: .top) {
                     Spacer()
                     coachPill
                     Spacer()
+                }
+                if let t = cam.toast {
+                    Text(t)
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(Palette.ink)
+                        .padding(.horizontal, 12)
+                        .frame(height: 28)
+                        .glass(Capsule())
+                        .transition(.opacity)
+                }
+                if cam.aeLocked {
+                    Text("AE/AF-Sperre")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(Palette.onAcc)
+                        .padding(.horizontal, 10)
+                        .frame(height: 24)
+                        .background(Palette.acc, in: Capsule())
+                }
+                if let s = cam.suggested, cam.mode == .auto {
+                    Button { cam.setMode(s) } label: {
+                        Text(s.rawValue + "-Modus?")
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(Palette.acc)
+                            .padding(.horizontal, 12)
+                            .frame(height: 28)
+                    }
+                    .buttonStyle(PressStyle())
+                    .glass(Capsule())
                 }
                 Spacer()
                 ZStack {
@@ -186,9 +318,14 @@ struct CameraScreen: View {
                 }
             }
             .padding(12)
-            .opacity(cam.denied ? 0 : 1)
+            .opacity(cam.denied || !hud ? 0 : 1)
+            .animation(.easeOut(duration: 0.2), value: cam.toast)
         }
         .contentShape(Rectangle())
+        .onTapGesture(count: 2) { withAnimation(.easeOut(duration: 0.2)) { hud.toggle() } }
+        .onLongPressGesture(minimumDuration: 0.5) {
+            cam.toggleAELock()
+        }
         .gesture(SpatialTapGesture().onEnded { v in
             let p = CGPoint(x: v.location.x / size.width, y: v.location.y / size.height)
             cam.focusTap(at: p)
@@ -212,7 +349,35 @@ struct CameraScreen: View {
 
     private var coach: Coach {
         if cam.denied { return .text("Kein Zugriff auf die Kamera") }
-        if let c = cam.countdown { return .text("Auslösen in \(c)") }
+        if let c = cam.countdown { return .text(cam.boothLeft > 0 ? "Bild \(5 - cam.boothLeft) von 4  ·  \(c)" : "Auslösen in \(c)") }
+        if let r = cam.recording { return .text(cam.trailsMax ? "Lichtspuren sammeln  \(Int(r * 100)) %" : "Belichtet  \(Int(r * 100)) %") }
+        if cam.faceDark && (cam.mode == .auto || cam.mode == .pose) { return .text("Gesicht im Schatten. Zum Licht drehen") }
+        switch cam.mode {
+        case .macro:
+            return .text(cam.stackFocus ? "Nah ran. Löst eine Fokusreihe aus" : "Nah ran, Fokus antippen")
+        case .food:
+            let d = cam.foodTarget - cam.downAngle
+            if abs(d) < 3 { return .done(cam.foodTarget == 90 ? "Draufsicht sitzt" : "45 Grad sitzt") }
+            return .text("\(Int(cam.downAngle.rounded()))°  ·  " + (d > 0 ? "weiter nach unten kippen" : "weniger kippen"))
+        case .pet:
+            if cam.petEyes.isEmpty { return .text(cam.petBox == nil ? "Kein Tier im Bild" : "Augen suchen…") }
+            return .done("Augen im Fokus")
+        case .night:
+            return cam.tripod ? .done("Stativ erkannt. Lange Belichtung") : .text("Abstützen für schärfere Nachtbilder")
+        case .longExposure:
+            return cam.tripod ? .done("Stativ erkannt") : .text(cam.trailsMax ? "Lichter bewegen sich, Kamera nicht" : "Ruhig halten, Bewegung wird weich")
+        case .booth:
+            return .text("4 Bilder, 3 Sekunden Abstand")
+        case .double:
+            return .text(cam.doubleFirst == nil ? "Erstes Motiv" : "Zweites Motiv  ·  " + cam.blend.rawValue)
+        case .disposable:
+            let left = max(0, 27 - settings.disposableUsed)
+            return .text(left > 0 ? "\(left) Bilder übrig. Kein Zurück" : "Film voll. Morgen ab 8 Uhr")
+        case .text:
+            return .text("Text, Links und Codes erkennen")
+        default:
+            break
+        }
         if cam.mode == .pose {
             if !cam.flat && settings.showLevel && abs(cam.roll) > 1.5 { return .text("Handy gerade halten") }
             guard let r = cam.poseResult else { return .text("Stell dich ganz ins Bild") }
@@ -319,8 +484,14 @@ struct CameraScreen: View {
     private var controlsPanel: some View {
         VStack(spacing: 12) {
             HStack(spacing: 12) {
-                Histogram(bins: cam.advice.hist)
-                    .frame(width: 120, height: 32)
+                Group {
+                    if settings.rgbHistogram && !cam.rgbHist.isEmpty {
+                        RGBHistogram(channels: cam.rgbHist)
+                    } else {
+                        Histogram(bins: cam.advice.hist)
+                    }
+                }
+                .frame(width: 120, height: 32)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("ISO \(Int(cam.iso.rounded()))  ·  \(Fmt.shutter(cam.shutter))")
                     Text(cam.manual ? "Manuell" : "Automatik" + (cam.bias != 0 ? "  " + Fmt.signed(Double(cam.bias)) + " EV" : ""))
@@ -413,6 +584,30 @@ struct CameraScreen: View {
             case .focus:
                 Slider(value: Binding(get: { cam.focus }, set: { cam.setFocus($0) }), in: 0...1)
                 value(cam.focus < 0.05 ? "nah" : cam.focus > 0.95 ? "fern" : Fmt.one(Double(cam.focus * 10)))
+            case .wb:
+                Slider(value: Binding(get: { cam.wbKelvin }, set: { cam.setWhiteBalance(kelvin: ($0 / 50).rounded() * 50) }), in: 2500...9000)
+                Button { cam.grayCard() } label: {
+                    Image(systemName: "square.fill").foregroundStyle(Color.gray)
+                }
+                .accessibilityLabel("Graukarte")
+                Button { cam.wbManual ? cam.autoWhiteBalance() : cam.setWhiteBalance() } label: {
+                    Text(cam.wbManual ? "\(Int(cam.wbKelvin)) K" : "AWB")
+                        .font(.system(size: 15, weight: .medium))
+                        .monospacedDigit()
+                        .foregroundStyle(cam.wbManual ? Palette.acc : Palette.ink)
+                        .frame(width: 72, alignment: .trailing)
+                }
+            case .bracket:
+                ForEach([0, 3, 5, 7], id: \.self) { n in
+                    Button { cam.bracket = n } label: {
+                        Text(n == 0 ? "Aus" : "\(n) Bilder")
+                            .font(.system(size: 14, weight: .medium))
+                            .foregroundStyle(cam.bracket == n ? Palette.onAcc : Palette.ink)
+                            .padding(.horizontal, 12)
+                            .frame(height: 32)
+                    }
+                    .glass(Capsule(), tint: cam.bracket == n ? Palette.acc : nil)
+                }
             case .look:
                 EmptyView()
             }
@@ -434,7 +629,7 @@ struct CameraScreen: View {
         VStack(spacing: 8) {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
-                    ForEach(PoseLibrary.roles, id: \.self) { c in
+                    ForEach((cam.sceneRoles.isEmpty ? [] : ["Hier passend"]) + PoseLibrary.roles, id: \.self) { c in
                         Button { poseCategory = c } label: {
                             Text(c)
                                 .font(.system(size: 13, weight: .medium))
@@ -450,7 +645,7 @@ struct CameraScreen: View {
             ScrollViewReader { proxy in
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(spacing: 8) {
-                        ForEach(PoseLibrary.all.filter { $0.role == poseCategory }) { p in
+                        ForEach(PoseLibrary.all.filter { poseCategory == "Hier passend" ? cam.sceneRoles.contains($0.role) : $0.role == poseCategory }) { p in
                             let on = cam.pose?.id == p.id
                             Button { cam.setPose(p) } label: {
                                 PoseThumb(pose: p, color: on ? Palette.acc : Palette.sec)
@@ -476,30 +671,38 @@ struct CameraScreen: View {
     // MARK: Modi und Auslöser
 
     private var modeSwitcher: some View {
-        HStack(spacing: 4) {
-            ForEach(CameraModel.Mode.allCases) { m in
-                Button {
-                    cam.mode = m
-                    cam.clearFrame()
-                } label: {
-                    Text(m.rawValue)
-                        .font(.system(size: 15, weight: .medium))
-                        .foregroundStyle(cam.mode == m ? Palette.acc : Palette.sec)
-                        .padding(.horizontal, 16)
-                        .frame(height: 36)
-                        .background(cam.mode == m ? Color.white.opacity(0.1) : Color.clear, in: Capsule())
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 4) {
+                    ForEach(CameraModel.Mode.allCases) { m in
+                        Button {
+                            cam.setMode(m)
+                            withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(m.id, anchor: .center) }
+                        } label: {
+                            Text(m.rawValue)
+                                .font(.system(size: 15, weight: .medium))
+                                .foregroundStyle(cam.mode == m ? Palette.acc : Palette.sec)
+                                .padding(.horizontal, 14)
+                                .frame(height: 36)
+                                .background(cam.mode == m ? Color.white.opacity(0.1) : Color.clear, in: Capsule())
+                        }
+                        .id(m.id)
+                    }
                 }
+                .padding(4)
+                .glass(Capsule())
+                .padding(.horizontal, 16)
             }
+            .onChange(of: cam.mode) { _, m in withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(m.id, anchor: .center) } }
         }
-        .padding(4)
-        .glass(Capsule())
+        .frame(height: 44)
     }
 
     private var bottomRow: some View {
         HStack {
             Button { showLibrary = true } label: {
                 Group {
-                    if let first = library.items.first, let img = library.thumbs[first.id] {
+                    if let first = library.items.first(where: { !$0.developing }), let img = library.thumbs[first.id] {
                         Image(uiImage: img).resizable().scaledToFill()
                     } else {
                         Palette.s1
@@ -516,6 +719,13 @@ struct CameraScreen: View {
             Button { cam.trigger() } label: {
                 ZStack {
                     Circle().stroke(cam.aligned ? Palette.acc : Palette.ink, lineWidth: 4)
+                    if let r = cam.recording {
+                        Circle()
+                            .trim(from: 0, to: r)
+                            .stroke(Palette.acc, style: StrokeStyle(lineWidth: 4, lineCap: .round))
+                            .rotationEffect(.degrees(-90))
+                            .padding(-8)
+                    }
                     if cam.autoShot > 0 {
                         Circle()
                             .trim(from: 0, to: cam.autoShot)
@@ -523,9 +733,15 @@ struct CameraScreen: View {
                             .rotationEffect(.degrees(-90))
                             .padding(-8)
                     }
-                    Circle()
-                        .fill(cam.aligned ? Palette.acc : Palette.ink)
-                        .padding(cam.busyCapture ? 14 : 8)
+                    if cam.recording != nil {
+                        RoundedRectangle(cornerRadius: 6)
+                            .fill(Palette.acc)
+                            .padding(24)
+                    } else {
+                        Circle()
+                            .fill(cam.aligned || cam.mode == .disposable ? Palette.acc : Palette.ink)
+                            .padding(cam.busyCapture ? 14 : 8)
+                    }
                 }
                 .frame(width: 78, height: 78)
                 .animation(.easeOut(duration: 0.2), value: cam.aligned)

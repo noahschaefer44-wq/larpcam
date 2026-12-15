@@ -1,7 +1,7 @@
 #include <metal_stdlib>
 using namespace metal;
 
-// Muss zu OverlayUniforms in Viewfinder.swift passen (64 Byte, aligned endet bei 60)
+// Muss zu OverlayUniforms in Viewfinder.swift passen (72 Byte)
 struct OverlayUniforms {
     float4 crop;      // x, y, w, h normalisiert, oben links
     float2 subject;
@@ -12,6 +12,8 @@ struct OverlayUniforms {
     float scale;      // Pixel pro Punkt
     float level;      // 1 = Wasserwaage zeigen
     float aligned;    // 1 = Sweet Spot erreicht
+    float grid;       // 0 aus, 1 Drittel, 2 Goldener Schnitt, 3 Diagonalen, 4 Kreuz, 5 Quadrat
+    float pad;
 };
 
 struct VOut {
@@ -88,6 +90,31 @@ fragment float4 overlayFragment(VOut in [[stage_in]], constant OverlayUniforms& 
             c = over(c, ink, stroke(abs(length(px - s) - 10.0 * k), 2.0 * k));
             c = over(c, acc, 1.0 - smoothstep(5.0 * k - 0.75, 5.0 * k + 0.75, length(px - t)));
         }
+    }
+
+    // Gitter, wenn kein Rahmen geführt wird
+    if (u.grid > 0.5 && u.hasPlan < 0.5) {
+        float2 S = u.size;
+        float d = 1e5;
+        int g = int(u.grid + 0.5);
+        if (g == 1 || g == 2) {
+            float f = g == 1 ? 1.0 / 3.0 : 0.381966;
+            d = min(min(abs(px.x - S.x * f), abs(px.x - S.x * (1.0 - f))), min(abs(px.y - S.y * f), abs(px.y - S.y * (1.0 - f))));
+        } else if (g == 3) {
+            d = min(segDist(px, float2(0.0), S), segDist(px, float2(S.x, 0.0), float2(0.0, S.y)));
+            d = min(d, min(abs(px.x - S.x / 3.0), abs(px.x - S.x * 2.0 / 3.0)));
+        } else if (g == 4) {
+            float2 m = S * 0.5;
+            d = min(segDist(px, m - float2(14.0 * k, 0.0), m + float2(14.0 * k, 0.0)),
+                    segDist(px, m - float2(0.0, 14.0 * k), m + float2(0.0, 14.0 * k)));
+            d = min(d, min(abs(px.x - S.x * 0.5), abs(px.y - S.y * 0.5)) + 2.0 * k * step(18.0 * k, length(px - m)) * 1e4);
+        } else if (g == 5) {
+            float side = S.x;
+            float y0 = (S.y - side) * 0.5;
+            d = min(abs(px.y - y0), abs(px.y - (y0 + side)));
+            d = min(d, min(abs(px.x - S.x / 3.0), abs(px.x - S.x * 2.0 / 3.0)));
+        }
+        c = over(c, ink, stroke(d, 1.0 * k) * 0.4);
     }
 
     // Wasserwaage: bleibt parallel zum echten Horizont, rot wenn gerade

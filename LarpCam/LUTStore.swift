@@ -167,6 +167,16 @@ final class LUTStore: ObservableObject {
         return info
     }
 
+    /// Selbst erzeugte LUT (z. B. Stil aus einem Foto) ablegen
+    @discardableResult
+    func addGenerated(name: String, rgb: [UInt8]) throws -> LUTInfo {
+        let info = LUTInfo(id: "user_" + UUID().uuidString, name: name, category: LUTStore.importedCategory, builtIn: false)
+        try Data(rgb).write(to: userDir.appendingPathComponent(info.id + ".lut"))
+        all.insert(info, at: 0)
+        saveUserIndex()
+        return info
+    }
+
     func delete(_ info: LUTInfo) {
         guard !info.builtIn else { return }
         try? FileManager.default.removeItem(at: userDir.appendingPathComponent(info.id + ".lut"))

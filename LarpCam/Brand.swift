@@ -58,7 +58,15 @@ struct AboutView: View {
         ("Rollen",
          "Die Posen-Figuren sind eigene Zeichnungen von LarpCam."),
         ("Eigene LUTs",
-         "3D-LUTs als .cube oder HaldCLUT als PNG lassen sich im Editor unter Looks, LUTs hinzufügen.")
+         "3D-LUTs als .cube oder HaldCLUT als PNG lassen sich im Editor unter Looks, LUTs hinzufügen. Stil-Klau erzeugt eine LUT per Farbtransfer nach Reinhard et al. (2001), eigene Umsetzung."),
+        ("Töne",
+         "Auslösetöne und Lockrufe für Tiere werden in der App selbst erzeugt. Es sind keine Aufnahmen fremder Kameras enthalten."),
+        ("Apple-Frameworks",
+         "AVFoundation, Vision, Core ML, Core Image, Metal, VisionKit (Datenscanner), Speech (Sprachauslöser auf dem Gerät), Core Location, Foundation Models und Image Playground, soweit das iPhone sie anbietet."),
+        ("Websuche",
+         "„Bild im Web suchen“ kopiert das Foto und öffnet Google Lens im Browser. Google Lens ist eine Marke von Google LLC, keine Verbindung zu LarpCam."),
+        ("Privates Experiment",
+         "LarpCam ist ein privates Projekt ohne Vertrieb. Alle Rechte an den genannten Marken liegen bei ihren Inhabern.")
     ]
 
     var body: some View {

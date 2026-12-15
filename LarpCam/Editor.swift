@@ -84,14 +84,16 @@ enum AutoEdit {
         return deg >= 0.6 && deg <= 15 ? a : 0
     }
 
-    static func saveToPhotos(_ data: Data, done: @escaping (Bool) -> Void) {
+    static func saveToPhotos(_ data: Data, name: String? = nil, done: @escaping (Bool) -> Void) {
         PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in
             guard status == .authorized || status == .limited else {
                 DispatchQueue.main.async { done(false) }
                 return
             }
             PHPhotoLibrary.shared().performChanges({
-                PHAssetCreationRequest.forAsset().addResource(with: .photo, data: data, options: nil)
+                let o = PHAssetResourceCreationOptions()
+                if let name { o.originalFilename = name + ".jpg" }
+                PHAssetCreationRequest.forAsset().addResource(with: .photo, data: data, options: o)
             }) { ok, _ in
                 DispatchQueue.main.async { done(ok) }
             }

@@ -64,6 +64,8 @@ struct EditParams: Codable, Equatable {
 
     // KI-Korrektur
     var auto = true
+    /// Seitenverhältnis des Originals behalten (Fotostreifen, Zusammenführungen)
+    var freeAspect = false
 
     // Look
     var look: FilmLook = .natural
@@ -166,7 +168,7 @@ enum SkyPreset: String, Codable, CaseIterable, Identifiable {
 
 enum StylePreset: String, Codable, CaseIterable, Identifiable {
     case none = "Ohne", comic = "Comic", pencil = "Bleistift", poster = "Poster", watercolor = "Aquarell",
-         halftone = "Raster", pixel = "Pixel", crystal = "Mosaik"
+         halftone = "Raster", pixel = "Pixel", crystal = "Mosaik", planet = "Mini-Planet"
     var id: String { rawValue }
 }
 

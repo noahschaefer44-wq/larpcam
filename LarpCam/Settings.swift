@@ -51,11 +51,37 @@ final class AppSettings: ObservableObject {
     @Published var defaultAspect: AspectRatio { didSet { d.set(defaultAspect.rawValue, forKey: "defaultAspect") } }
     @Published var burst: Bool { didSet { d.set(burst, forKey: "burst") } }
     @Published var watermark: Bool { didSet { d.set(watermark, forKey: "watermark") } }
+    @Published var photoFormat: String { didSet { d.set(photoFormat, forKey: "photoFormat") } }
+    @Published var resolution: Int { didSet { d.set(resolution, forKey: "resolution") } }
+    @Published var peaking: Bool { didSet { d.set(peaking, forKey: "peaking") } }
+    @Published var peakingColor: String { didSet { d.set(peakingColor, forKey: "peakingColor") } }
+    @Published var zebra: Bool { didSet { d.set(zebra, forKey: "zebra") } }
+    @Published var zebraLevel: Double { didSet { d.set(zebraLevel, forKey: "zebraLevel") } }
+    @Published var falseColor: Bool { didSet { d.set(falseColor, forKey: "falseColor") } }
+    @Published var grid: String { didSet { d.set(grid, forKey: "grid") } }
+    @Published var gps: Bool { didSet { d.set(gps, forKey: "gps") } }
+    @Published var artist: String { didSet { d.set(artist, forKey: "artist") } }
+    @Published var filePattern: String { didSet { d.set(filePattern, forKey: "filePattern") } }
+    @Published var brightnessBoost: Bool { didSet { d.set(brightnessBoost, forKey: "brightnessBoost") } }
+    @Published var dimUI: Bool { didSet { d.set(dimUI, forKey: "dimUI") } }
+    @Published var lensLock: Bool { didSet { d.set(lensLock, forKey: "lensLock") } }
+    @Published var shutterSound: String { didSet { d.set(shutterSound, forKey: "shutterSound") } }
+    @Published var disposableDay: String { didSet { d.set(disposableDay, forKey: "disposableDay") } }
+    @Published var voice: Bool { didSet { d.set(voice, forKey: "voice") } }
+    @Published var rgbHistogram: Bool { didSet { d.set(rgbHistogram, forKey: "rgbHistogram") } }
+    @Published var scannedRecipe: String { didSet { d.set(scannedRecipe, forKey: "scannedRecipe") } }
+    @Published var challengeDone: String { didSet { d.set(challengeDone, forKey: "challengeDone") } }
+    @Published var disposableUsed: Int { didSet { d.set(disposableUsed, forKey: "disposableUsed") } }
 
     init() {
         d.register(defaults: ["aiMode": "ensemble", "autoScan": true, "autoCapture": false, "autoZoom": false,
                               "autoEdit": true, "editStyle": "natural", "haptics": true, "showLevel": true,
-                              "defaultAspect": "3:4", "burst": true, "watermark": true])
+                              "defaultAspect": "3:4", "burst": true, "watermark": true,
+                              "photoFormat": "HEIF", "resolution": 12, "peaking": true, "peakingColor": "Gelb", "zebra": false,
+                              "zebraLevel": 0.95, "falseColor": false, "grid": "Aus", "gps": false, "artist": "",
+                              "filePattern": "LarpCam_{datum}_{nr}", "brightnessBoost": false, "dimUI": false, "lensLock": false,
+                              "shutterSound": "System", "disposableDay": "", "disposableUsed": 0,
+                              "voice": false, "rgbHistogram": true, "scannedRecipe": "", "challengeDone": ""])
         onboarded = d.bool(forKey: "onboarded")
         aiMode = AIMode(rawValue: d.string(forKey: "aiMode") ?? "") ?? .ensemble
         autoScan = d.bool(forKey: "autoScan")
@@ -68,6 +94,27 @@ final class AppSettings: ObservableObject {
         defaultAspect = AspectRatio(rawValue: d.string(forKey: "defaultAspect") ?? "") ?? .r3x4
         burst = d.bool(forKey: "burst")
         watermark = d.bool(forKey: "watermark")
+        photoFormat = d.string(forKey: "photoFormat") ?? "HEIF"
+        resolution = d.integer(forKey: "resolution")
+        peaking = d.bool(forKey: "peaking")
+        peakingColor = d.string(forKey: "peakingColor") ?? "Gelb"
+        zebra = d.bool(forKey: "zebra")
+        zebraLevel = d.double(forKey: "zebraLevel")
+        falseColor = d.bool(forKey: "falseColor")
+        grid = d.string(forKey: "grid") ?? "Aus"
+        gps = d.bool(forKey: "gps")
+        artist = d.string(forKey: "artist") ?? ""
+        filePattern = d.string(forKey: "filePattern") ?? "LarpCam_{datum}_{nr}"
+        brightnessBoost = d.bool(forKey: "brightnessBoost")
+        dimUI = d.bool(forKey: "dimUI")
+        lensLock = d.bool(forKey: "lensLock")
+        shutterSound = d.string(forKey: "shutterSound") ?? "System"
+        disposableDay = d.string(forKey: "disposableDay") ?? ""
+        disposableUsed = d.integer(forKey: "disposableUsed")
+        voice = d.bool(forKey: "voice")
+        rgbHistogram = d.bool(forKey: "rgbHistogram")
+        scannedRecipe = d.string(forKey: "scannedRecipe") ?? ""
+        challengeDone = d.string(forKey: "challengeDone") ?? ""
     }
 
     /// Für Hintergrund-Threads: direkt aus UserDefaults
@@ -77,6 +124,7 @@ final class AppSettings: ObservableObject {
 // MARK: Einstellungen
 
 struct SettingsScreen: View {
+    var cam: CameraModel? = nil
     @ObservedObject private var s = AppSettings.shared
     @Environment(\.dismiss) private var dismiss
     @State private var licenses = false
@@ -117,8 +165,57 @@ struct SettingsScreen: View {
                     }
                     Toggle("Serienbild bei Rollen", isOn: $s.burst)
                     Toggle("„Shot on LarpCam“ beim 9:16-Export", isOn: $s.watermark)
+                    Picker("Dateiformat", selection: $s.photoFormat) {
+                        ForEach(["HEIF", "JPEG", "TIFF"], id: \.self) { Text($0).tag($0) }
+                    }
+                    Picker("Auflösung", selection: $s.resolution) {
+                        ForEach([12, 24, 48], id: \.self) { Text("\($0) MP").tag($0) }
+                    }
+                    Picker("Auslöseton", selection: $s.shutterSound) {
+                        ForEach(SoundKit.shutters, id: \.self) { Text($0).tag($0) }
+                    }
+                    Toggle("Auslösen per Stimme („Cheese“)", isOn: $s.voice)
+                    Toggle("Objektiv sperren", isOn: Binding(get: { s.lensLock }, set: { on in
+                        if let cam { cam.setLensLock(on) } else { s.lensLock = on }
+                    }))
                 } header: { Text("Aufnahme") } footer: {
-                    Text("Bei Rollen macht LarpCam vier Bilder hintereinander und behält das mit den offenen Augen und dem schärfsten Gesicht.")
+                    Text("Bei Rollen und Tieren macht LarpCam vier Bilder hintereinander und behält das beste. 24 und 48 MP gibt es nur auf Pro-Modellen, sonst nimmt LarpCam die höchste verfügbare Auflösung. Ob der Systemton stumm wird, entscheidet iOS je nach Land. Lautstärketasten und Kamerasteuerung lösen aus.")
+                }
+
+                Section {
+                    Toggle("Fokus-Peaking", isOn: $s.peaking)
+                    Picker("Peaking-Farbe", selection: $s.peakingColor) {
+                        ForEach(["Gelb", "Rot", "Blau", "Weiß"], id: \.self) { Text($0).tag($0) }
+                    }
+                    Toggle("Zebra", isOn: $s.zebra)
+                    if s.zebra {
+                        Picker("Zebra ab", selection: $s.zebraLevel) {
+                            ForEach([0.9, 0.95, 0.98], id: \.self) { Text("\(Int($0 * 100)) %").tag($0) }
+                        }
+                    }
+                    Toggle("Falschfarben", isOn: $s.falseColor)
+                    Toggle("RGB-Histogramm", isOn: $s.rgbHistogram)
+                    Picker("Gitter", selection: $s.grid) {
+                        ForEach(["Aus", "Drittel", "Goldener Schnitt", "Diagonalen", "Kreuz", "Quadrat"], id: \.self) { Text($0).tag($0) }
+                    }
+                } header: { Text("Sucher") } footer: {
+                    Text("Peaking färbt scharfe Kanten, im Makro-Modus und beim manuellen Fokus. Zebra streift fast ausgefressene Stellen. Falschfarben: Lila zu dunkel, Grün Mitte, Rosa Hauttöne, Rot ausgefressen. Doppeltippen im Sucher blendet alles aus, langes Drücken sperrt Fokus und Belichtung.")
+                }
+
+                Section {
+                    Toggle("Ort und Richtung speichern", isOn: $s.gps)
+                    TextField("Urheber für Copyright", text: $s.artist)
+                        .textInputAutocapitalization(.words)
+                    TextField("Dateiname", text: $s.filePattern)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                } header: { Text("Metadaten") } footer: {
+                    Text("Platzhalter im Dateinamen: {datum}, {zeit}, {nr}, {modus}. Der Name gilt beim Sichern in Fotos.")
+                }
+
+                Section("Display und Akku") {
+                    Toggle("Volle Helligkeit in der Kamera", isOn: $s.brightnessBoost)
+                    Toggle("Akku sparen (30 Bilder pro Sekunde)", isOn: $s.dimUI)
                 }
 
                 Section {

@@ -6,11 +6,15 @@ import SwiftUI
 
 final class CameraModel: NSObject, ObservableObject {
     enum Mode: String, CaseIterable, Identifiable {
-        case auto = "Auto", pose = "Rollen"
+        case auto = "Auto", pose = "Rollen", macro = "Makro", food = "Essen", pet = "Tier", night = "Nacht",
+             longExposure = "Langzeit", booth = "Automat", double = "Doppel", disposable = "Einweg", text = "Text"
         var id: String { rawValue }
+        /// Modi mit Scan, Rahmen und Pfeil
+        var guided: Bool { self == .auto || self == .pose || self == .food || self == .pet }
     }
+    enum CaptureKind { case normal, burst, stack, bracket, booth, double, disposable }
     enum Param: String, CaseIterable, Identifiable {
-        case ev = "Belichtung", iso = "ISO", shutter = "Zeit", focus = "Fokus", look = "Look"
+        case ev = "Belichtung", iso = "ISO", shutter = "Zeit", focus = "Fokus", wb = "Weiß", bracket = "Reihe", look = "Look"
         var id: String { rawValue }
     }
 
@@ -51,6 +55,33 @@ final class CameraModel: NSObject, ObservableObject {
     @Published var timer = 0
     @Published var countdown: Int?
     @Published var busyCapture = false
+
+    // Motiv-Modi und Profi-Werkzeuge
+    @Published var suggested: Mode?
+    @Published var downAngle: Double = 0
+    @Published var foodTarget: Double = 90
+    @Published var tripod = false
+    @Published var trailsMax = true
+    @Published var exposureSeconds = 4.0
+    @Published var recording: Double?
+    @Published var petEyes: [CGPoint] = []
+    @Published var petBox: CGRect?
+    @Published var boothLeft = 0
+    @Published var doubleFirst: UIImage?
+    @Published var blend: BlendMode = .screen
+    @Published var toast: String?
+    @Published var aeLocked = false
+    @Published var wbManual = false
+    @Published var wbKelvin: Float = 5500
+    @Published var wbTint: Float = 0
+    @Published var bracket = 0
+    @Published var stackFocus = true
+    @Published var lensLock = false
+    @Published var sceneRoles: [String] = []
+    @Published var rgbHist: [[Float]] = []
+    @Published var faceDark = false
+    /// Kamerasteuerung zeigt ihr Overlay: eigene Leisten ausblenden
+    @Published var controlsFullscreen = false
 
     // Hardware
     @Published var front = false
@@ -119,6 +150,25 @@ final class CameraModel: NSObject, ObservableObject {
     private var rawData: Data?
     private var processedData: Data?
     private var pendingMeta: (EditParams, Date)?
+    private var kind: CaptureKind = .normal
+    private var bracketDatas: [Data] = []
+    private var boothImages: [CGImage] = []
+    private var doubleFirstCI: CIImage?
+    // Langzeit und Lichtspuren (nur auf trailQ)
+    private let trailQ = DispatchQueue(label: "larpcam.trails", qos: .userInitiated)
+    private var trailAccum: CIImage?
+    private var trailRef: CIImage?
+    private var trailCount = 0
+    private var trailStart = 0.0
+    private var trailActive = false
+    private var trailMaxMode = true
+    private var trailDuration = 4.0
+    private var lastClassify = 0.0
+    private var lastPet = 0.0
+    private var lastPetFocus = CGPoint(x: -1, y: -1)
+    private var tripodSince: Date?
+    private var wasLevel = false
+    private var lastHist = 0.0
 
     override init() {
         renderer = MTLCreateSystemDefaultDevice().flatMap { ViewfinderRenderer(device: $0) }
@@ -161,7 +211,14 @@ final class CameraModel: NSObject, ObservableObject {
     /// Auslöser: mit Selbstauslöser erst herunterzählen
     func trigger() {
         guard !busyCapture else { return }
-        if countdown != nil { countdown = nil; return }
+        if countdown != nil { countdown = nil; boothLeft = 0; return }
+        if recording != nil { stopTrails(); return }
+        switch mode {
+        case .longExposure: startTrails(); return
+        case .booth: startBooth(); return
+        case .text: return
+        default: break
+        }
         guard timer > 0 else { capture(); return }
         countdown = timer
         tickCountdown()
@@ -242,6 +299,12 @@ final class CameraModel: NSObject, ObservableObject {
             d.videoZoomFactor = baseZoom
             d.unlockForConfiguration()
         }
+        unlockMaxDimensions()
+        if d.isVirtualDevice, settings.lensLock, (try? d.lockForConfiguration()) != nil {
+            d.setPrimaryConstituentDeviceSwitchingBehavior(.locked, restrictedSwitchingBehaviorConditions: [])
+            d.unlockForConfiguration()
+        }
+        installControls(d)
         let fmt = d.activeFormat
         let proraw = photoOut.isAppleProRAWSupported
         photoOut.isAppleProRAWEnabled = proraw && raw
@@ -305,6 +368,7 @@ final class CameraModel: NSObject, ObservableObject {
             let speed = sqrt(rate.x * rate.x + rate.y * rate.y + rate.z * rate.z)
             self.motionTick(speed: speed)
             self.updateAligned()
+            self.modeMotion(gravity: g, speed: speed)
         }
     }
 
@@ -349,7 +413,7 @@ final class CameraModel: NSObject, ObservableObject {
             steadySince = nil
             if speed > 0.6 && movingSince == nil { movingSince = now }
         }
-        if settings.autoScan, userFrame == nil, now > cooldownUntil, countdown == nil,
+        if settings.autoScan, mode.guided, userFrame == nil, now > cooldownUntil, countdown == nil,
            guide == .idle || guide == .lost || guide == .weak,
            let st = steadySince, now.timeIntervalSince(st) > (guide == .weak ? 2.5 : 0.8) {
             steadySince = nil
@@ -550,33 +614,66 @@ final class CameraModel: NSObject, ObservableObject {
             params.zoomFactor = Double(d.videoZoomFactor)
         }
         let date = Date()
-        let burst = mode == .pose && settings.burst ? 4 : 1
-        let flashMode = burst > 1 ? AVCaptureDevice.FlashMode.off : flashSetting
+        let burst = (mode == .pose || mode == .pet) && settings.burst ? 4 : 1
+        var k: CaptureKind = burst > 1 ? .burst : .normal
+        switch mode {
+        case .macro where stackFocus && !front: k = .stack
+        case .booth: k = .booth
+        case .double: k = .double
+        case .disposable: k = .disposable
+        default: break
+        }
+        if bracket > 0 && (k == .normal || k == .burst) { k = .bracket }
+        if mode == .disposable {
+            params = EditParams()
+            params.aspect = aspect
+            params.lut = LUTStore.shared.all.filter { ["Negativ", "Negativ alt", "Sofortbild"].contains($0.category) }.randomElement()?.id
+            params.grain = 0.3
+            params.halation = 0.15
+            params.dateStamp = true
+            params.auto = false
+        }
+        let flashMode = k == .burst || k == .stack || k == .bracket ? AVCaptureDevice.FlashMode.off : (mode == .disposable ? .on : flashSetting)
+        let night = mode == .night
+        let longTripod = night && tripod
+        let steps = bracket
         sessionQ.async {
             self.rawData = nil
             self.processedData = nil
             self.shots = []
-            self.burstTarget = burst
+            self.bracketDatas = []
+            self.kind = k
             self.pendingMeta = (params, date)
-            for i in 0..<burst {
-                self.sessionQ.asyncAfter(deadline: .now() + Double(i) * 0.22) {
-                    self.shoot(raw: useRaw && burst == 1, flash: flashMode)
+            if longTripod { self.setLongExposure() }
+            switch k {
+            case .stack:
+                self.shootStack()
+            case .bracket:
+                self.burstTarget = 1
+                self.shootBracket(steps)
+            default:
+                self.burstTarget = burst
+                for i in 0..<burst {
+                    self.sessionQ.asyncAfter(deadline: .now() + Double(i) * 0.22) {
+                        self.shoot(raw: useRaw && burst == 1 && k == .normal, flash: flashMode, quality: night)
+                    }
                 }
             }
         }
     }
 
-    private func shoot(raw useRaw: Bool, flash mode: AVCaptureDevice.FlashMode) {
+    private func shoot(raw useRaw: Bool, flash mode: AVCaptureDevice.FlashMode, quality: Bool = false) {
             var settings = AVCapturePhotoSettings()
             if useRaw, self.photoOut.isAppleProRAWEnabled,
                let fmt = self.photoOut.availableRawPhotoPixelFormatTypes.first(where: { AVCapturePhotoOutput.isAppleProRAWPixelFormat($0) }) {
                 let processed: [String: Any]? = self.photoOut.availablePhotoCodecTypes.contains(.hevc) ? [AVVideoCodecKey: AVVideoCodecType.hevc] : nil
                 settings = AVCapturePhotoSettings(rawPixelFormatType: fmt, processedFormat: processed)
-            } else if self.photoOut.availablePhotoCodecTypes.contains(.hevc) {
-                settings = AVCapturePhotoSettings(format: [AVVideoCodecKey: AVVideoCodecType.hevc])
+            } else {
+                settings = self.formatSettings()
             }
             if self.photoOut.supportedFlashModes.contains(mode) { settings.flashMode = mode }
-            settings.photoQualityPrioritization = .balanced
+            settings.photoQualityPrioritization = quality ? .quality : .balanced
+            self.applyOutputOptions(settings)
             self.orientConnections()
             self.photoOut.capturePhoto(with: settings, delegate: self)
     }
@@ -664,6 +761,7 @@ final class CameraModel: NSObject, ObservableObject {
         guideState = state
 
         let adv = ExposureMeter.measure(pb, subject: scene.map { toFull($0.box) })
+        modeAnalyze(visImage, now: now, faceInShadow: scene?.kind == .face && adv.backlit)
         let personBox = scene.flatMap { $0.kind == .object ? nil : $0.box }
         let ar = visAspect
         let poseRes = currentPose.flatMap { p in scene.flatMap { PoseMatcher.match(p, live: $0.named, aspect: ar) } }
@@ -826,7 +924,9 @@ extension CameraModel: AVCaptureVideoDataOutputSampleBufferDelegate {
     func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
         guard let pb = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
         // Der Sucher bekommt jeden Frame, die KI höchstens 12 pro Sekunde
-        renderer?.push(CIImage(cvPixelBuffer: pb))
+        let frameImage = CIImage(cvPixelBuffer: pb)
+        renderer?.push(frameImage)
+        if trailActive { feedTrails(frameImage) }
         let now = CACurrentMediaTime()
         guard !inFlight, now - lastSubmit >= 1.0 / 12 else { return }
         inFlight = true
@@ -839,22 +939,41 @@ extension CameraModel: AVCaptureVideoDataOutputSampleBufferDelegate {
 }
 
 extension CameraModel: AVCapturePhotoCaptureDelegate {
+    func photoOutput(_ output: AVCapturePhotoOutput, willCapturePhotoFor resolvedSettings: AVCaptureResolvedPhotoSettings) {
+        let name = settings.shutterSound
+        DispatchQueue.main.async { SoundKit.shared.shutter(name) }
+    }
+
     func photoOutput(_ output: AVCapturePhotoOutput, didFinishProcessingPhoto photo: AVCapturePhoto, error: Error?) {
         guard let data = photo.fileDataRepresentation() else { return }
+        if kind == .bracket { bracketDatas.append(data); return }
         if photo.isRawPhoto { rawData = data } else { processedData = data }
     }
 
     func photoOutput(_ output: AVCapturePhotoOutput, didFinishCaptureFor resolvedSettings: AVCaptureResolvedPhotoSettings, error: Error?) {
+        let k = kind
+        if k == .bracket {
+            let datas = bracketDatas
+            bracketDatas = []
+            finishMerged(datas.compactMap(Merge.image), label: "aus \(datas.count) Belichtungen") { Merge.exposureFuse($0) }
+            return
+        }
         shots.append((raw: rawData, processed: processedData))
         rawData = nil
         processedData = nil
         guard shots.count >= burstTarget else { return }
         let all = shots
         shots = []
+        if k == .stack {
+            finishMerged(all.compactMap { $0.processed }.compactMap(Merge.image), label: "aus \(all.count) Fokusebenen") { Merge.focusStack($0) }
+            sessionQ.async { self.restoreFocus() }
+            return
+        }
         guard let meta = pendingMeta else {
             DispatchQueue.main.async { self.busyCapture = false }
             return
         }
+        if mode == .night && tripod { sessionQ.async { self.restoreExposure() } }
         DispatchQueue.global(qos: .userInitiated).async {
             // Bei Serienbildern wählt die KI das beste: Gesichtsqualität (offene Augen, Schärfe), sonst Bildwertung
             let datas = all.map { $0.processed ?? $0.raw }
@@ -870,13 +989,59 @@ extension CameraModel: AVCapturePhotoCaptureDelegate {
             } else {
                 params.info.date = meta.1
             }
+            switch k {
+            case .booth:
+                if let img = Merge.image(original), let cg = Composer.ctx.createCGImage(img, from: img.extent) {
+                    DispatchQueue.main.async { self.boothShot(cg) }
+                } else {
+                    DispatchQueue.main.async { self.busyCapture = false }
+                }
+                return
+            case .double:
+                if let img = Merge.image(original) {
+                    DispatchQueue.main.async { self.doubleShot(img, params: params) }
+                } else {
+                    DispatchQueue.main.async { self.busyCapture = false }
+                }
+                return
+            default:
+                break
+            }
+            let ext = shot.raw != nil ? "dng" : self.fileExtension
             DispatchQueue.main.async {
                 var item = self.library.add(original: original, raw: shot.raw != nil,
-                                            processed: shot.raw != nil ? shot.processed : nil, params: params)
-                if all.count > 1 {
-                    item.burstOf = all.count
-                    self.library.save(item)
+                                            processed: shot.raw != nil ? shot.processed : nil, params: params, ext: ext)
+                if all.count > 1 { item.burstOf = all.count }
+                item.mode = self.mode.rawValue
+                if k == .disposable {
+                    item.developAt = CameraModel.nextMorning()
+                    item.analyzed = true
+                    self.settings.disposableUsed += 1
+                    let left = max(0, 27 - self.settings.disposableUsed)
+                    self.toast = left > 0 ? "Noch \(left) Bilder. Entwicklung morgen ab 8 Uhr" : "Film voll. Entwicklung morgen ab 8 Uhr"
                 }
+                self.library.save(item)
+                self.busyCapture = false
+                if k != .disposable { self.job = item }
+            }
+        }
+    }
+
+    /// Mehrere Aufnahmen zusammenführen und als ein Foto ablegen
+    private func finishMerged(_ images: [CIImage], label: String, merge: @escaping ([CIImage]) -> CIImage?) {
+        guard let meta = pendingMeta else { DispatchQueue.main.async { self.busyCapture = false }; return }
+        DispatchQueue.global(qos: .userInitiated).async {
+            guard let out = merge(images), let data = Merge.jpeg(out) else {
+                DispatchQueue.main.async { self.busyCapture = false }
+                return
+            }
+            var params = meta.0
+            params.info.date = meta.1
+            DispatchQueue.main.async {
+                var item = self.library.add(original: data, raw: false, processed: nil, params: params, ext: "jpg")
+                item.note = label
+                item.mode = self.mode.rawValue
+                self.library.save(item)
                 self.busyCapture = false
                 self.job = item
             }
@@ -904,4 +1069,603 @@ extension CameraModel: AVCapturePhotoCaptureDelegate {
         }
         return best
     }
+}
+
+// MARK: - Motiv-Modi, Profi-Werkzeuge und Mehrfachaufnahmen
+
+extension CameraModel {
+    // Format und Metadaten
+
+    var fileExtension: String {
+        switch settings.photoFormat {
+        case "JPEG": return "jpg"
+        case "TIFF": return "tif"
+        default: return "heic"
+        }
+    }
+
+    func formatSettings() -> AVCapturePhotoSettings {
+        switch settings.photoFormat {
+        case "JPEG" where photoOut.availablePhotoCodecTypes.contains(.jpeg):
+            return AVCapturePhotoSettings(format: [AVVideoCodecKey: AVVideoCodecType.jpeg])
+        case "TIFF" where photoOut.availablePhotoPixelFormatTypes.contains(kCVPixelFormatType_32BGRA):
+            return AVCapturePhotoSettings(format: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA])
+        default:
+            if photoOut.availablePhotoCodecTypes.contains(.hevc) {
+                return AVCapturePhotoSettings(format: [AVVideoCodecKey: AVVideoCodecType.hevc])
+            }
+            return AVCapturePhotoSettings()
+        }
+    }
+
+    /// Auflösung, Auslöseton und Metadaten (Ort, Richtung, Urheber)
+    func applyOutputOptions(_ s: AVCapturePhotoSettings) {
+        if let d = device {
+            let wanted = settings.resolution * 1_000_000
+            let dims = d.activeFormat.supportedMaxPhotoDimensions
+            if let pick = dims.min(by: { abs(Int($0.width) * Int($0.height) - wanted) < abs(Int($1.width) * Int($1.height) - wanted) }),
+               Int(pick.width) * Int(pick.height) <= Int(photoOut.maxPhotoDimensions.width) * Int(photoOut.maxPhotoDimensions.height) {
+                s.maxPhotoDimensions = pick
+            }
+        }
+        if #available(iOS 18.0, *), settings.shutterSound != "System", photoOut.isShutterSoundSuppressionSupported {
+            s.isShutterSoundSuppressionEnabled = true
+        }
+        var meta = s.metadata
+        let artist = settings.artist.trimmingCharacters(in: .whitespaces)
+        if !artist.isEmpty {
+            let year = Calendar.current.component(.year, from: Date())
+            meta[kCGImagePropertyTIFFDictionary as String] = [
+                kCGImagePropertyTIFFArtist as String: artist,
+                kCGImagePropertyTIFFCopyright as String: "© \(year) \(artist)"
+            ]
+            meta[kCGImagePropertyIPTCDictionary as String] = [
+                kCGImagePropertyIPTCByline as String: [artist],
+                kCGImagePropertyIPTCCopyrightNotice as String: "© \(year) \(artist)"
+            ]
+        }
+        if settings.gps, let gps = LocationService.shared.gpsMetadata() {
+            meta[kCGImagePropertyGPSDictionary as String] = gps
+        }
+        s.metadata = meta
+    }
+
+    /// Höchste Auflösung freischalten (48 MP auf Pro-Modellen)
+    func unlockMaxDimensions() {
+        guard let d = device, let best = d.activeFormat.supportedMaxPhotoDimensions.max(by: { $0.width * $0.height < $1.width * $1.height }) else { return }
+        photoOut.maxPhotoDimensions = best
+    }
+
+    // Modus wechseln
+
+    func setMode(_ m: Mode) {
+        guard m != mode else { return }
+        if recording != nil { stopTrails() }
+        mode = m
+        suggested = nil
+        clearFrame()
+        doubleFirst = nil
+        doubleFirstCI = nil
+        boothLeft = 0
+        if m != .pose { setPose(nil) } else if pose == nil { setPose(PoseLibrary.all.first) }
+        tripod = false
+        guard let d = device else { return }
+        let macro = m == .macro
+        let locked = settings.lensLock
+        sessionQ.async {
+            guard (try? d.lockForConfiguration()) != nil else { return }
+            if d.isAutoFocusRangeRestrictionSupported { d.autoFocusRangeRestriction = macro ? .near : .none }
+            if d.isVirtualDevice {
+                let behavior: AVCaptureDevice.PrimaryConstituentDeviceSwitchingBehavior = locked && !macro ? .locked : .auto
+                d.setPrimaryConstituentDeviceSwitchingBehavior(behavior, restrictedSwitchingBehaviorConditions: [])
+            }
+            if d.isLowLightBoostSupported { d.automaticallyEnablesLowLightBoostWhenAvailable = m == .night }
+            d.unlockForConfiguration()
+        }
+        if m == .disposable { resetDisposableDayIfNeeded() }
+    }
+
+    func resetDisposableDayIfNeeded() {
+        let df = DateFormatter()
+        df.dateFormat = "yyyy-MM-dd"
+        let today = df.string(from: Date())
+        if settings.disposableDay != today {
+            settings.disposableDay = today
+            settings.disposableUsed = 0
+        }
+    }
+
+    static func nextMorning() -> Date {
+        let cal = Calendar.current
+        let now = Date()
+        let today8 = cal.date(bySettingHour: 8, minute: 0, second: 0, of: now) ?? now
+        if cal.component(.hour, from: now) < 4 { return today8 }
+        return cal.date(byAdding: .day, value: 1, to: today8) ?? today8
+    }
+
+    // Bewegungssensor pro Modus
+
+    func modeMotion(gravity g: CMAcceleration, speed: Double) {
+        // Wasserwaage rastet mit leichtem Klick ein
+        let level = abs(roll) < 0.6 && !flat
+        if level && !wasLevel && settings.haptics { UIImpactFeedbackGenerator(style: .light).impactOccurred(intensity: 0.6) }
+        wasLevel = level
+        switch mode {
+        case .food:
+            let a = asin(min(1, max(-1, -g.z))) * 180 / .pi
+            let wasOn = abs(downAngle - foodTarget) < 3
+            downAngle += (a - downAngle) * 0.3
+            let isOn = abs(downAngle - foodTarget) < 3
+            if isOn && !wasOn && settings.haptics { UIImpactFeedbackGenerator(style: .medium).impactOccurred() }
+        case .night, .longExposure:
+            // Stativ: kaum Drehung über anderthalb Sekunden
+            if speed < 0.02 {
+                if tripodSince == nil { tripodSince = Date() }
+                if let t = tripodSince, Date().timeIntervalSince(t) > 1.5, !tripod { tripod = true }
+            } else if speed > 0.08 {
+                tripodSince = nil
+                if tripod { tripod = false }
+            }
+        default:
+            break
+        }
+        if mode == .macro, speed > 0.35, toast == nil, !busyCapture {
+            showToast("Ruhig halten, Makro verzeiht nichts")
+        }
+    }
+
+    func showToast(_ text: String, seconds: Double = 2) {
+        toast = text
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { if self.toast == text { self.toast = nil } }
+    }
+
+    // Bildanalyse pro Modus (läuft auf analysisQ)
+
+    func modeAnalyze(_ vis: CIImage, now: Double, faceInShadow: Bool) {
+        let m = DispatchQueue.main.sync { self.mode }
+        DispatchQueue.main.async { if self.faceDark != faceInShadow { self.faceDark = faceInShadow } }
+
+        // Tier: Körper und Augen erkennen, Fokus auf die Augen
+        if m == .pet, now - lastPet > 0.25 {
+            lastPet = now
+            let small = Composer.downscaled(vis, maxSide: 512)
+            let handler = VNImageRequestHandler(ciImage: small, orientation: .up)
+            let animals = VNRecognizeAnimalsRequest()
+            let body = VNDetectAnimalBodyPoseRequest()
+            try? handler.perform([animals, body])
+            let box = animals.results?.first.map { b -> CGRect in
+                let r = b.boundingBox
+                return CGRect(x: r.minX, y: 1 - r.maxY, width: r.width, height: r.height)
+            }
+            var eyes: [CGPoint] = []
+            if let obs = body.results?.first {
+                for j in [VNAnimalBodyPoseObservation.JointName.leftEye, .rightEye] {
+                    if let p = try? obs.recognizedPoint(j), p.confidence > 0.3 {
+                        eyes.append(CGPoint(x: p.location.x, y: 1 - p.location.y))
+                    }
+                }
+            }
+            let focusAt: CGPoint? = eyes.isEmpty ? box.map { CGPoint(x: $0.midX, y: $0.minY + $0.height * 0.3) }
+                : CGPoint(x: eyes.map(\.x).reduce(0, +) / CGFloat(eyes.count), y: eyes.map(\.y).reduce(0, +) / CGFloat(eyes.count))
+            if let f = focusAt, hypot(f.x - lastPetFocus.x, f.y - lastPetFocus.y) > 0.04 {
+                lastPetFocus = f
+                DispatchQueue.main.async { self.focusTap(at: f) }
+            }
+            DispatchQueue.main.async {
+                self.petBox = box
+                self.petEyes = eyes
+            }
+        }
+
+        // Szene erkennen: Modus vorschlagen, passende Rollen
+        if (m == .auto || m == .pose), now - lastClassify > 2 {
+            lastClassify = now
+            let small = Composer.downscaled(vis, maxSide: 360)
+            let req = VNClassifyImageRequest()
+            try? VNImageRequestHandler(ciImage: small, orientation: .up).perform([req])
+            let labels = (req.results ?? []).filter { $0.confidence > 0.3 }.map(\.identifier)
+            let dark = Merge.meanLuma(small) < 0.12
+            func has(_ keys: [String]) -> Bool { labels.contains { l in keys.contains { l.contains($0) } } }
+            var s: Mode?
+            if dark { s = .night }
+            else if has(["food", "dish", "meal", "dessert", "pizza", "salad", "cake", "drink", "coffee"]) { s = .food }
+            else if has(["dog", "cat", "pet", "puppy", "kitten", "animal"]) { s = .pet }
+            else if has(["flower", "blossom", "insect", "butterfly", "leaf", "plant"]) { s = .macro }
+            else if has(["document", "text", "screenshot", "receipt", "menu"]) { s = .text }
+            var roles: [String] = []
+            if has(["beach", "pool", "sand", "lake", "ocean", "sea"]) { roles += ["Chill", "Model"] }
+            if has(["street", "city", "building", "urban", "graffiti", "alley"]) { roles += ["Model", "Detektiv", "Influencer"] }
+            if has(["gym", "sport", "field", "court", "park", "trail"]) { roles += ["Sport", "Superheld"] }
+            if has(["concert", "stage", "night", "club", "light"]) { roles += ["Rockstar", "Tanz"] }
+            if has(["restaurant", "cafe", "interior", "room", "sofa"]) { roles += ["Sitzen", "Influencer"] }
+            if has(["mountain", "rooftop", "sky", "cliff"]) { roles += ["Superheld"] }
+            var seen = Set<String>()
+            roles = roles.filter { seen.insert($0).inserted }
+            DispatchQueue.main.async {
+                if m == .auto { self.suggested = s == .night && !dark ? nil : s }
+                self.sceneRoles = roles
+            }
+        }
+
+        // RGB-Histogramm für die Profi-Anzeige
+        if now - lastHist > 0.3 {
+            lastHist = now
+            let small = Composer.downscaled(vis, maxSide: 256)
+            if let h = CIFilter(name: "CIAreaHistogram", parameters: [kCIInputImageKey: small, kCIInputExtentKey: CIVector(cgRect: small.extent),
+                                                                    "inputCount": 64, "inputScale": 1]),
+               let out = h.outputImage {
+                var px = [Float](repeating: 0, count: 64 * 4)
+                Composer.ctx.render(out, toBitmap: &px, rowBytes: 64 * 16, bounds: CGRect(x: 0, y: 0, width: 64, height: 1), format: .RGBAf, colorSpace: nil)
+                var ch: [[Float]] = [[], [], []]
+                for i in 0..<64 { for c in 0..<3 { ch[c].append(px[i * 4 + c]) } }
+                let peak = max(ch.flatMap { $0 }.max() ?? 1, 1e-6)
+                let norm = ch.map { $0.map { min(1, $0 / peak) } }
+                DispatchQueue.main.async { self.rgbHist = norm }
+            }
+        }
+    }
+
+    // Fokus-Stacking
+
+    func shootStack() {
+        guard let d = device, d.isLockingFocusWithCustomLensPositionSupported else {
+            burstTarget = 1
+            kind = .normal
+            shoot(raw: false, flash: .off)
+            return
+        }
+        let start = d.lensPosition
+        let offsets: [Float] = [-0.1, -0.05, 0, 0.05, 0.1]
+        let positions = offsets.map { min(1, max(0, start + $0)) }
+        burstTarget = positions.count
+        func step(_ i: Int) {
+            guard i < positions.count else { return }
+            guard (try? d.lockForConfiguration()) != nil else { return }
+            d.setFocusModeLocked(lensPosition: positions[i]) { _ in
+                self.sessionQ.asyncAfter(deadline: .now() + 0.06) {
+                    self.shoot(raw: false, flash: .off)
+                    self.sessionQ.asyncAfter(deadline: .now() + 0.3) { step(i + 1) }
+                }
+            }
+            d.unlockForConfiguration()
+        }
+        step(0)
+        DispatchQueue.main.async { self.showToast("Fokusreihe: \(positions.count) Ebenen", seconds: 1.6) }
+    }
+
+    func restoreFocus() {
+        guard let d = device, !manual, (try? d.lockForConfiguration()) != nil else { return }
+        if d.isFocusModeSupported(.continuousAutoFocus) { d.focusMode = .continuousAutoFocus }
+        d.unlockForConfiguration()
+    }
+
+    // Belichtungsreihe
+
+    func shootBracket(_ steps: Int) {
+        guard let d = device else { return }
+        let biases: [Float]
+        switch steps {
+        case 7: biases = [-3, -2, -1, 0, 1, 2, 3]
+        case 5: biases = [-2, -1, 0, 1, 2]
+        default: biases = [-2, 0, 2]
+        }
+        let n = min(biases.count, photoOut.maxBracketedCapturePhotoCount)
+        let list = biases.prefix(n).map {
+            AVCaptureAutoExposureBracketedStillImageSettings.autoExposureSettings(exposureTargetBias: min(max($0, d.minExposureTargetBias), d.maxExposureTargetBias))
+        }
+        let fmt: [String: Any] = photoOut.availablePhotoCodecTypes.contains(.hevc) ? [AVVideoCodecKey: AVVideoCodecType.hevc] : [:]
+        let s = AVCapturePhotoBracketSettings(rawPixelFormatType: 0, processedFormat: fmt, bracketedSettings: Array(list))
+        s.isLensStabilizationEnabled = photoOut.isLensStabilizationDuringBracketedCaptureSupported
+        orientConnections()
+        photoOut.capturePhoto(with: s, delegate: self)
+    }
+
+    // Nacht mit Stativ: lange Belichtung
+
+    func setLongExposure() {
+        guard let d = device, d.isExposureModeSupported(.custom), (try? d.lockForConfiguration()) != nil else { return }
+        let maxDur = min(d.activeFormat.maxExposureDuration.seconds, 1.0)
+        let cur = d.exposureDuration.seconds * Double(d.iso)
+        let iso = Float(min(max(cur / maxDur, Double(d.activeFormat.minISO)), Double(d.activeFormat.maxISO)))
+        d.setExposureModeCustom(duration: CMTime(seconds: maxDur, preferredTimescale: 1_000_000), iso: iso, completionHandler: nil)
+        d.unlockForConfiguration()
+        Thread.sleep(forTimeInterval: 0.25)
+    }
+
+    func restoreExposure() {
+        guard let d = device, !manual, (try? d.lockForConfiguration()) != nil else { return }
+        if d.isExposureModeSupported(.continuousAutoExposure) { d.exposureMode = .continuousAutoExposure }
+        d.unlockForConfiguration()
+    }
+
+    // Langzeit aus dem Sucher: Lichtspuren (Maximum) oder seidiges Wasser (Mittelwert)
+
+    func startTrails() {
+        let maxMode = trailsMax
+        let dur = exposureSeconds
+        recording = 0
+        trailQ.async {
+            self.trailAccum = nil
+            self.trailRef = nil
+            self.trailCount = 0
+            self.trailMaxMode = maxMode
+            self.trailDuration = dur
+            self.trailStart = CACurrentMediaTime()
+            self.videoQ.async { self.trailActive = true }
+        }
+    }
+
+    func feedTrails(_ frame: CIImage) {
+        let img = Composer.origin(frame)
+        trailQ.async {
+            let elapsed = CACurrentMediaTime() - self.trailStart
+            if elapsed > self.trailDuration {
+                self.videoQ.async {
+                    guard self.trailActive else { return }
+                    self.trailActive = false
+                    self.trailQ.async { self.finishTrails() }
+                }
+                return
+            }
+            var f = img
+            if let ref = self.trailRef {
+                if !self.trailMaxMode { f = Merge.align(f, to: ref) }
+            } else {
+                self.trailRef = img
+            }
+            self.trailCount += 1
+            let n = Double(self.trailCount)
+            if let acc = self.trailAccum {
+                let next: CIImage
+                if self.trailMaxMode {
+                    next = f.applyingFilter("CIMaximumCompositing", parameters: [kCIInputBackgroundImageKey: acc])
+                } else {
+                    next = f.applyingFilter("CIDissolveTransition", parameters: [kCIInputTargetImageKey: f, kCIInputImageKey: acc, kCIInputTimeKey: 1.0 / n])
+                }
+                // fest rendern, sonst wächst der Filtergraph mit jedem Bild
+                if let cg = Composer.ctx.createCGImage(next, from: img.extent, format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.sRGB)) {
+                    self.trailAccum = CIImage(cgImage: cg)
+                }
+            } else {
+                self.trailAccum = f
+            }
+            let preview = self.trailAccum
+            let progress = min(1, elapsed / self.trailDuration)
+            self.renderer?.overrideImage = preview
+            DispatchQueue.main.async { self.recording = progress }
+        }
+    }
+
+    func stopTrails() {
+        videoQ.async {
+            guard self.trailActive else { return }
+            self.trailActive = false
+            self.trailQ.async { self.finishTrails() }
+        }
+    }
+
+    private func finishTrails() {
+        let acc = trailAccum
+        let label = trailMaxMode ? "Lichtspuren, \(trailCount) Bilder" : "Langzeit, \(trailCount) Bilder"
+        trailAccum = nil
+        renderer?.overrideImage = nil
+        DispatchQueue.main.async { self.recording = nil }
+        guard let acc, let data = Merge.jpeg(acc) else { return }
+        var params = EditParams()
+        params.aspect = DispatchQueue.main.sync { self.aspect }
+        params.info.date = Date()
+        DispatchQueue.main.async {
+            var item = self.library.add(original: data, raw: false, processed: nil, params: params, ext: "jpg")
+            item.note = label
+            item.mode = Mode.longExposure.rawValue
+            self.library.save(item)
+            self.job = item
+        }
+    }
+
+    // Fotoautomat: vier Bilder mit Countdown, danach ein Streifen
+
+    func startBooth() {
+        guard boothLeft == 0 else { return }
+        boothImages = []
+        boothLeft = 4
+        boothCountdown()
+    }
+
+    private func boothCountdown() {
+        countdown = 3
+        func tick() {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+                guard let c = self.countdown, self.boothLeft > 0 else { return }
+                if c > 1 {
+                    self.countdown = c - 1
+                    if self.settings.haptics { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
+                    tick()
+                } else {
+                    self.countdown = nil
+                    self.capture()
+                }
+            }
+        }
+        tick()
+    }
+
+    func boothShot(_ cg: CGImage) {
+        boothImages.append(cg)
+        busyCapture = false
+        boothLeft = max(0, 4 - boothImages.count)
+        if boothLeft > 0 {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { self.boothCountdown() }
+            return
+        }
+        let imgs = boothImages
+        boothImages = []
+        DispatchQueue.global(qos: .userInitiated).async {
+            guard let strip = Merge.strip(imgs), let data = Merge.jpeg(CIImage(cgImage: strip)) else { return }
+            var params = EditParams()
+            params.freeAspect = true
+            params.auto = false
+            params.info.date = Date()
+            DispatchQueue.main.async {
+                var item = self.library.add(original: data, raw: false, processed: nil, params: params, ext: "jpg")
+                item.note = "Fotostreifen"
+                item.mode = Mode.booth.rawValue
+                self.library.save(item)
+                self.job = item
+            }
+        }
+    }
+
+    // Mehrfachbelichtung: erstes Bild bleibt als Geist im Sucher
+
+    func doubleShot(_ img: CIImage, params: EditParams) {
+        busyCapture = false
+        guard let first = doubleFirstCI else {
+            doubleFirstCI = img
+            let small = Composer.downscaled(img, maxSide: 900)
+            doubleFirst = Composer.ctx.createCGImage(small, from: small.extent).map { UIImage(cgImage: $0) }
+            showToast("Jetzt das zweite Motiv")
+            return
+        }
+        doubleFirstCI = nil
+        doubleFirst = nil
+        let b = blend
+        DispatchQueue.global(qos: .userInitiated).async {
+            let merged = Merge.double(first, img, mode: b)
+            guard let data = Merge.jpeg(merged) else { return }
+            DispatchQueue.main.async {
+                var item = self.library.add(original: data, raw: false, processed: nil, params: params, ext: "jpg")
+                item.note = "Doppelbelichtung, \(b.rawValue)"
+                item.mode = Mode.double.rawValue
+                self.library.save(item)
+                self.job = item
+            }
+        }
+    }
+
+    // AE/AF-Sperre (langes Drücken im Sucher, halber Druck auf die Kamerasteuerung)
+
+    func toggleAELock(at p: CGPoint? = nil) {
+        if let p { focusTap(at: p) }
+        let lock = !aeLocked
+        aeLocked = lock
+        if settings.haptics { UIImpactFeedbackGenerator(style: .rigid).impactOccurred() }
+        guard let d = device else { return }
+        sessionQ.asyncAfter(deadline: .now() + (p == nil ? 0 : 0.4)) {
+            guard (try? d.lockForConfiguration()) != nil else { return }
+            if lock {
+                if d.isExposureModeSupported(.locked) { d.exposureMode = .locked }
+                if d.isFocusModeSupported(.locked) { d.focusMode = .locked }
+            } else {
+                if d.isExposureModeSupported(.continuousAutoExposure) { d.exposureMode = .continuousAutoExposure }
+                if d.isFocusModeSupported(.continuousAutoFocus) { d.focusMode = .continuousAutoFocus }
+            }
+            d.unlockForConfiguration()
+        }
+    }
+
+    // Weißabgleich in Kelvin und Tönung, Graukarte
+
+    func setWhiteBalance(kelvin: Float? = nil, tint: Float? = nil) {
+        guard let d = device, d.isWhiteBalanceModeSupported(.locked) else { return }
+        if let kelvin { wbKelvin = kelvin }
+        if let tint { wbTint = tint }
+        wbManual = true
+        let k = wbKelvin, t = wbTint
+        sessionQ.async {
+            var g = d.deviceWhiteBalanceGains(for: AVCaptureDevice.WhiteBalanceTemperatureAndTintValues(temperature: k, tint: t))
+            g = CameraModel.clampGains(g, max: d.maxWhiteBalanceGain)
+            guard (try? d.lockForConfiguration()) != nil else { return }
+            d.setWhiteBalanceModeLocked(with: g, completionHandler: nil)
+            d.unlockForConfiguration()
+        }
+    }
+
+    /// Graukarte: aktuelles Bild als neutral annehmen
+    func grayCard() {
+        guard let d = device, d.isWhiteBalanceModeSupported(.locked) else { return }
+        sessionQ.async {
+            let g = CameraModel.clampGains(d.grayWorldDeviceWhiteBalanceGains, max: d.maxWhiteBalanceGain)
+            let tt = d.temperatureAndTintValues(for: g)
+            guard (try? d.lockForConfiguration()) != nil else { return }
+            d.setWhiteBalanceModeLocked(with: g, completionHandler: nil)
+            d.unlockForConfiguration()
+            DispatchQueue.main.async {
+                self.wbManual = true
+                self.wbKelvin = tt.temperature
+                self.wbTint = tt.tint
+                self.showToast("Weiß gesetzt: \(Int(tt.temperature)) K")
+            }
+        }
+    }
+
+    func autoWhiteBalance() {
+        guard let d = device, d.isWhiteBalanceModeSupported(.continuousAutoWhiteBalance) else { return }
+        wbManual = false
+        sessionQ.async {
+            guard (try? d.lockForConfiguration()) != nil else { return }
+            d.whiteBalanceMode = .continuousAutoWhiteBalance
+            d.unlockForConfiguration()
+        }
+    }
+
+    static func clampGains(_ g: AVCaptureDevice.WhiteBalanceGains, max m: Float) -> AVCaptureDevice.WhiteBalanceGains {
+        var o = g
+        o.redGain = min(max(1, g.redGain), m)
+        o.greenGain = min(max(1, g.greenGain), m)
+        o.blueGain = min(max(1, g.blueGain), m)
+        return o
+    }
+
+    func setLensLock(_ on: Bool) {
+        settings.lensLock = on
+        guard let d = device, d.isVirtualDevice else { return }
+        sessionQ.async {
+            guard (try? d.lockForConfiguration()) != nil else { return }
+            d.setPrimaryConstituentDeviceSwitchingBehavior(on ? .locked : .auto, restrictedSwitchingBehaviorConditions: [])
+            d.unlockForConfiguration()
+        }
+    }
+
+    /// Ein Geräusch, damit das Tier in die Kamera schaut
+    func petSound(_ s: SoundKit.Call) {
+        SoundKit.shared.play(s)
+    }
+}
+
+// MARK: - Kamerasteuerung (iPhone 16 und neuer)
+
+extension CameraModel: AVCaptureSessionControlsDelegate {
+    /// Zoom, Belichtung und Modus auf der Kamerasteuerungs-Taste
+    func installControls(_ d: AVCaptureDevice) {
+        guard session.supportsControls else { return }
+        session.beginConfiguration()
+        for c in session.controls { session.removeControl(c) }
+        session.setControlsDelegate(self, queue: sessionQ)
+        let zoomCtl = AVCaptureSystemZoomSlider(device: d) { [weak self] factor in
+            guard let self else { return }
+            DispatchQueue.main.async { self.zoom = factor / self.baseZoom }
+        }
+        let bias = AVCaptureSystemExposureBiasSlider(device: d)
+        let titles = Mode.allCases.map(\.rawValue)
+        let picker = AVCaptureIndexPicker("Modus", symbolName: "camera.aperture", localizedIndexTitles: titles)
+        picker.selectedIndex = Mode.allCases.firstIndex(of: .auto) ?? 0
+        picker.setActionQueue(.main) { [weak self] i in
+            guard let self, Mode.allCases.indices.contains(i) else { return }
+            self.setMode(Mode.allCases[i])
+        }
+        for c in [zoomCtl, bias, picker] as [AVCaptureControl] where session.canAddControl(c) {
+            session.addControl(c)
+        }
+        session.commitConfiguration()
+    }
+
+    func sessionControlsDidBecomeActive(_ session: AVCaptureSession) {}
+    func sessionControlsWillEnterFullscreenAppearance(_ session: AVCaptureSession) {
+        DispatchQueue.main.async { self.controlsFullscreen = true }
+    }
+    func sessionControlsWillExitFullscreenAppearance(_ session: AVCaptureSession) {
+        DispatchQueue.main.async { self.controlsFullscreen = false }
+    }
+    func sessionControlsDidBecomeInactive(_ session: AVCaptureSession) {}
 }

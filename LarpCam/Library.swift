@@ -10,6 +10,13 @@ struct LibraryItem: Codable, Identifiable, Equatable {
     var params = EditParams()
     var analyzed = false
     var burstOf: Int?
+    var mode: String?
+    var note: String?
+    var score: Float?
+    /// Einwegkamera: erst ab diesem Zeitpunkt sichtbar
+    var developAt: Date?
+
+    var developing: Bool { (developAt ?? .distantPast) > Date() }
 }
 
 /// Eigene Bibliothek: Original (HEIC oder ProRAW), Bearbeitung als JSON und Vorschaubild.
@@ -61,10 +68,10 @@ final class LibraryStore: ObservableObject {
 
     /// Legt ein neues Foto an. `processed` ist das HEIC zu einem RAW, falls vorhanden.
     @discardableResult
-    func add(original: Data, raw: Bool, processed: Data?, params: EditParams) -> LibraryItem {
+    func add(original: Data, raw: Bool, processed: Data?, params: EditParams, ext: String? = nil) -> LibraryItem {
         var item = LibraryItem()
         item.raw = raw
-        item.ext = raw ? "dng" : "heic"
+        item.ext = ext ?? (raw ? "dng" : "heic")
         item.params = params
         let d = dir(item.id)
         try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)

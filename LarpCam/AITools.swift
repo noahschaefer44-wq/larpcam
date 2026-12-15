@@ -280,7 +280,32 @@ enum AITools {
             return img.applyingFilter("CIPixellate", parameters: [kCIInputScaleKey: max(8, m * 0.02), kCIInputCenterKey: CIVector(x: e.midX, y: e.midY)])
         case .crystal:
             return img.applyingFilter("CICrystallize", parameters: [kCIInputRadiusKey: max(8, m * 0.015), kCIInputCenterKey: CIVector(x: e.midX, y: e.midY)])
+        case .planet:
+            return planet(img)
         }
+    }
+
+    /// Mini-Planet: Bild um einen Kreis wickeln, Boden innen, Himmel außen
+    static func planet(_ img: CIImage) -> CIImage {
+        let e = img.extent
+        // auf Ursprung, vertikal spiegeln, damit der Boden in die Mitte kommt
+        let base = img.transformed(by: CGAffineTransform(translationX: -e.minX, y: -e.minY))
+            .transformed(by: CGAffineTransform(scaleX: 1, y: -1).translatedBy(x: 0, y: -e.height))
+        let r = e.width * 0.04
+        let c = CIVector(x: e.width / 2, y: e.height / 2)
+        let wrapped = base.applyingFilter("CICircularWrap", parameters: [kCIInputCenterKey: c, kCIInputRadiusKey: r, kCIInputAngleKey: Double.pi / 2])
+        let half = min(r + e.height, max(wrapped.extent.width, wrapped.extent.height) / 2)
+        let square = CGRect(x: c.x - half, y: c.y - half, width: half * 2, height: half * 2)
+        let avg = img.applyingFilter("CIAreaAverage", parameters: [kCIInputExtentKey: CIVector(cgRect: e)])
+            .cropped(to: CGRect(x: e.minX, y: e.minY, width: 1, height: 1))
+            .transformed(by: CGAffineTransform(translationX: -e.minX, y: -e.minY))
+            .applyingFilter("CIAffineClamp", parameters: [kCIInputTransformKey: NSValue(cgAffineTransform: .identity)])
+        let filled = wrapped.composited(over: avg).cropped(to: square)
+        let k = max(e.width, e.height) / square.width
+        let scaled = filled.transformed(by: CGAffineTransform(translationX: -square.minX, y: -square.minY))
+            .transformed(by: CGAffineTransform(scaleX: k, y: k))
+        let s = scaled.extent
+        return scaled.transformed(by: CGAffineTransform(translationX: e.midX - s.midX, y: e.midY - s.midY)).cropped(to: e)
     }
 
     /// Motiv als PNG mit transparentem Hintergrund

@@ -1,4 +1,5 @@
 import SwiftUI
+import PhotosUI
 import CoreImage
 
 // MARK: Modell
@@ -428,6 +429,9 @@ struct EditorScreen: View {
             Menu {
                 Button { share(story: false) } label: { Label("Foto teilen", systemImage: "photo") }
                 Button { share(story: true) } label: { Label("Für TikTok und Reels (9:16)", systemImage: "rectangle.portrait") }
+                Button { shareBeforeAfter() } label: { Label("Vorher/Nachher-Video", systemImage: "film") }
+                Button { shareRecipe() } label: { Label("Rezept als QR-Code", systemImage: "qrcode") }
+                Button { lens() } label: { Label("Bild im Web suchen", systemImage: "magnifyingglass") }
             } label: {
                 Image(systemName: "square.and.arrow.up")
                     .font(.system(size: 17, weight: .medium))
@@ -442,7 +446,7 @@ struct EditorScreen: View {
                 saveState = "Wird gesichert"
                 Task {
                     guard let data = await m.export() else { saveState = "Fehler"; return }
-                    AutoEdit.saveToPhotos(data) { ok in saveState = ok ? "Gesichert" : "Kein Zugriff" }
+                    AutoEdit.saveToPhotos(data, name: FileNamer.next(mode: m.item.mode)) { ok in saveState = ok ? "Gesichert" : "Kein Zugriff" }
                 }
             } label: {
                 Text(saveState ?? "Sichern")
@@ -454,6 +458,37 @@ struct EditorScreen: View {
             .buttonStyle(PressStyle())
             .glass(Capsule(), tint: Palette.acc)
             .disabled(saveState == "Wird gesichert")
+        }
+    }
+
+    private func shareBeforeAfter() {
+        saveState = "Video wird gebaut"
+        Task {
+            guard let data = await m.export(), let after = UIImage(data: data)?.cgImage,
+                  let before = m.original?.cgImage,
+                  let url = await BeforeAfter.make(before: before, after: after) else {
+                saveState = nil
+                return
+            }
+            await MainActor.run { saveState = nil; shareURL = url }
+        }
+    }
+
+    private func shareRecipe() {
+        guard let code = RecipeCode.encode(m.params), let img = RecipeCode.qr(code), let data = img.pngData() else { return }
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("LarpCam-Rezept.png")
+        try? data.write(to: url)
+        shareURL = url
+    }
+
+    /// Bild in die Zwischenablage und Google Lens öffnen, dort einfügen
+    private func lens() {
+        Task {
+            guard let data = await m.export(), let img = UIImage(data: data) else { return }
+            await MainActor.run {
+                UIPasteboard.general.image = img
+                if let u = URL(string: "https://lens.google.com/") { UIApplication.shared.open(u) }
+            }
         }
     }
 
@@ -644,6 +679,8 @@ struct LooksTool: View {
     @State private var category = LUTStore.shared.categories.first ?? ""
     @State private var importing = false
     @State private var message: String?
+    @State private var styleItem: PhotosPickerItem?
+    @ObservedObject private var settings = AppSettings.shared
 
     var body: some View {
         VStack(spacing: 10) {
@@ -661,7 +698,21 @@ struct LooksTool: View {
                 segment("Looks", on: !luts) { luts = false }
                 segment("LUTs", on: luts) { luts = true }
                 Spacer()
+                if let r = RecipeCode.decode(settings.scannedRecipe) {
+                    Button { m.params = RecipeCode.apply(r, to: m.params) } label: {
+                        Image(systemName: "qrcode").font(.system(size: 14, weight: .medium)).foregroundStyle(Palette.acc)
+                            .frame(width: 32, height: 32)
+                    }
+                    .glass(Circle())
+                    .accessibilityLabel("Gescanntes Rezept anwenden")
+                }
                 if luts {
+                    PhotosPicker(selection: $styleItem, matching: .images) {
+                        Image(systemName: "eyedropper").font(.system(size: 14, weight: .medium)).foregroundStyle(Palette.ink)
+                            .frame(width: 32, height: 32)
+                    }
+                    .glass(Circle())
+                    .accessibilityLabel("Stil aus Foto übernehmen")
                     GlassIcon(symbol: "square.and.arrow.down", size: 32) { importing = true }
                         .accessibilityLabel("LUT importieren")
                 }
@@ -722,6 +773,22 @@ struct LooksTool: View {
         .lutImporter(isPresented: $importing, message: $message) { info in
             category = info.category
             m.params.lut = info.id
+        }
+        .onChange(of: styleItem) { _, item in
+            guard let item else { return }
+            Task {
+                guard let data = try? await item.loadTransferable(type: Data.self), let cg = UIImage(data: data)?.cgImage else { return }
+                let f = DateFormatter()
+                f.dateFormat = "d. MMM HH:mm"
+                if let info = try? StyleTransfer.makeLUT(from: cg, name: "Stil vom " + f.string(from: Date())) {
+                    await MainActor.run {
+                        category = info.category
+                        m.params.lut = info.id
+                        m.params.lutAmount = 1
+                        styleItem = nil
+                    }
+                }
+            }
         }
         .alert(message ?? "", isPresented: Binding(get: { message != nil }, set: { if !$0 { message = nil } })) {
             Button("OK", role: .cancel) {}
