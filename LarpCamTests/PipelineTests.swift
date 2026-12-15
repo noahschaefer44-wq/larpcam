@@ -190,6 +190,25 @@ final class LaMaProbe: XCTestCase {
             let ci = try XCTUnwrap(ModelKit.image(out.featureValue(for: d.outputDescriptionsByName.keys.first!)!, normalize: false))
             print("PROBE ci center", PipelineTests.stats(ci.cropped(to: CGRect(x: 236, y: 236, width: 40, height: 40))), "corner", PipelineTests.stats(ci.cropped(to: CGRect(x: 0, y: 0, width: 40, height: 40))))
         }
+        // Asymmetrisch: Quadrat oben links (Core Image: y hoch), Maske darüber
+        do {
+            let sq2 = CIImage(color: .black).cropped(to: CGRect(x: 60, y: 380, width: 60, height: 60)).composited(over: img)
+            let mk2 = CIImage(color: .white).cropped(to: CGRect(x: 40, y: 360, width: 100, height: 100))
+                .composited(over: CIImage(color: .black).cropped(to: CGRect(x: 0, y: 0, width: side, height: side)))
+            let a = try XCTUnwrap(ModelKit.feature(d.inputDescriptionsByName["image"]!, sq2, gray: false))
+            let b = try XCTUnwrap(ModelKit.feature(d.inputDescriptionsByName["mask"]!, mk2, gray: true))
+            let ia = a.multiArrayValue!, ma = b.multiArrayValue!
+            let ip = ia.dataPointer.bindMemory(to: Float.self, capacity: ia.count)
+            let mp = ma.dataPointer.bindMemory(to: Float.self, capacity: ma.count)
+            // Zeile 100 von oben, Spalte 90: dort sollte das Quadrat liegen
+            print("PROBE2 in img top(100,90)", ip[100 * 512 + 90], "bottom(411,90)", ip[411 * 512 + 90], "mask top", mp[100 * 512 + 90], "mask bottom", mp[411 * 512 + 90])
+            let o = try m.prediction(from: MLDictionaryFeatureProvider(dictionary: ["image": a, "mask": b]))
+            let ov = o.featureValue(for: d.outputDescriptionsByName.keys.first!)!
+            let op = ov.multiArrayValue!.dataPointer.bindMemory(to: Float.self, capacity: ov.multiArrayValue!.count)
+            print("PROBE2 out top", op[100 * 512 + 90], "bottom", op[411 * 512 + 90])
+            let ci = try XCTUnwrap(ModelKit.image(ov, normalize: false))
+            print("PROBE2 ci at square", PipelineTests.stats(ci.cropped(to: CGRect(x: 70, y: 390, width: 40, height: 40))), "mirrored", PipelineTests.stats(ci.cropped(to: CGRect(x: 70, y: 82, width: 40, height: 40))))
+        }
         // Gesamter Weg über ModelKit
         let big = CIImage(color: CIColor(red: 0.5, green: 0.6, blue: 0.8)).cropped(to: CGRect(x: 0, y: 0, width: 1200, height: 900))
         let bigIn = CIImage(color: .black).cropped(to: CGRect(x: 500, y: 400, width: 80, height: 80)).composited(over: big)
