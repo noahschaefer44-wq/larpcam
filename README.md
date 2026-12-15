@@ -26,9 +26,20 @@ iOS-Kamera-App: Sie erkennt, wo das Bild am schönsten wird, und führt dich mit
 - **Editor:** Looks auf dem echten Foto mit einstellbarer Stärke. Licht: Belichtung, Kontrast, Lichter, Schatten, Weiß, Schwarz, Fade, Temperatur, Tönung. Farbe: HSL-Mischer in 8 Farben, Color Grading, Gradationskurve, Kalibrierung, Dynamik. Effekte: Korn, Halation, Glow, Lichteinfall, Kratzer, Staub, Bewegung, Vignette. Rahmen: Ohne, Weiß, Papier, Schwarz, Negativ, Daten (Kamera, Brennweite, Blende, Zeit, ISO). Dazu ein Datumsstempel
 - **Bibliothek:** Original plus Bearbeitung, jederzeit vom Original (auch RAW) neu bearbeitbar. Sichern in Fotos und Teilen, zum Beispiel zu Instagram
 
-## Eigenes NIMA-Modell
+## KI-Ensemble
 
-Ohne eigenes Modell bewertet Apples Ästhetik-Modell (`CalculateImageAestheticsScoresRequest`). Wenn du eine `NIMA.mlmodel` ins Projekt legst, nutzt die App sie automatisch auf der Neural Engine. Das Modell muss ein Bild als Eingabe haben und 10 Wahrscheinlichkeiten für die Noten 1 bis 10 ausgeben. Eine INT8- oder FP16-quantisierte Version erzeugst du mit `coremltools`.
+Die Bildwertung kommt aus drei Modellen auf der Neural Engine:
+- Apples Ästhetik-Modell (`CalculateImageAestheticsScoresRequest`), Gewicht 45 %
+- **NIMA Ästhetik**, Gewicht 40 %
+- **NIMA Technik**, Gewicht 15 %. Es bewertet Schärfe, Rauschen und Belichtungsfehler.
+
+Beide NIMA-Modelle stammen von [idealo/image-quality-assessment](https://github.com/idealo/image-quality-assessment) (MobileNet, Apache 2.0). Sie wurden mit `tools/nima_convert.py` aus den Keras-Gewichten nach PyTorch und weiter nach Core ML (FP16) umgewandelt. Geprüft gegen die Referenzwerte des Originals, zum Beispiel 6,47 statt 6,52 und 5,66 statt 5,58.
+
+Schwache Szenen: Liegt die Wertung zweimal hintereinander unter 4 von 10 und ist kein Mensch im Bild, blendet die App Rahmen und Pfeil aus und schlägt einen anderen Blickwinkel vor.
+
+## Film-LUTs
+
+Mitgeliefert sind 347 Film-Simulationen aus [cyangraphics/clut](https://github.com/cyangraphics/clut) von Pat David, Marc Roovers und Juan Melara, unter CC BY-SA 4.0. `tools/hald2lut.py` rechnet die HaldCLUTs auf 33³ um. Eigene LUTs importierst du als 3D-`.cube` oder als HaldCLUT-PNG.
 
 ## IPA bauen ohne Mac
 
