@@ -1,6 +1,8 @@
 name: LarpCam
 options:
   bundleIdPrefix: app.larpcam
+  deploymentTarget:
+    iOS: "18.0"
 packages:
   StableDiffusion:
     url: https://github.com/apple/ml-stable-diffusion
@@ -8,8 +10,6 @@ packages:
   ZIPFoundation:
     url: https://github.com/weichsel/ZIPFoundation
     from: 0.9.19
-  deploymentTarget:
-    iOS: "18.0"
 targets:
   LarpCam:
     type: application
