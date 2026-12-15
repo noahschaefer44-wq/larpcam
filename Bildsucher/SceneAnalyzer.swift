@@ -128,6 +128,62 @@ enum SceneAnalyzer {
 
     static func area(_ r: CGRect) -> CGFloat { r.width * r.height }
 
+    static func iou(_ a: CGRect, _ b: CGRect) -> CGFloat {
+        let i = a.intersection(b)
+        guard !i.isNull else { return 0 }
+        let ia = area(i)
+        return ia / max(0.0001, area(a) + area(b) - ia)
+    }
+
+    /// Alle lohnenden Motive einer Szene: Gesichter, Personen und einzelne Objekte.
+    /// Für den Scan, der daraus das beste Bild wählt (etwa eines von mehreren Autos).
+    static func subjects(_ image: CIImage) -> [SceneInfo] {
+        let attention = VNGenerateAttentionBasedSaliencyImageRequest()
+        let objectness = VNGenerateObjectnessBasedSaliencyImageRequest()
+        let faces = VNDetectFaceLandmarksRequest()
+        let humans = VNDetectHumanRectanglesRequest()
+        humans.upperBodyOnly = false
+        let handler = VNImageRequestHandler(ciImage: image, options: [:])
+        try? handler.perform([attention, objectness, faces, humans])
+
+        let heat = attention.results?.first.flatMap { Heatmap($0.pixelBuffer) }
+        let symmetry = symmetryScore(image)
+        func flip(_ b: CGRect) -> CGRect { CGRect(x: b.minX, y: 1 - b.maxY, width: b.width, height: b.height) }
+
+        var out: [SceneInfo] = []
+        let people = (humans.results ?? []).filter { $0.confidence > 0.5 }.map { flip($0.boundingBox) }
+        for face in (faces.results ?? []).sorted(by: { area($0.boundingBox) > area($1.boundingBox) }).prefix(2) where area(face.boundingBox) > 0.002 {
+            let fb = flip(face.boundingBox)
+            var gaze: CGFloat = 0
+            if let nose = face.landmarks?.nose?.normalizedPoints, !nose.isEmpty {
+                let nx = nose.map { CGFloat($0.x) }.reduce(0, +) / CGFloat(nose.count)
+                let off = (nx - 0.5) * 6
+                gaze = abs(off) > 0.35 ? max(-1, min(1, off)) : 0
+            }
+            let center = CGPoint(x: fb.midX, y: fb.midY)
+            let body = people.first { $0.contains(center) }
+                ?? CGRect(x: fb.midX - fb.width * 1.4, y: fb.minY - fb.height * 0.3, width: fb.width * 2.8, height: fb.height * 3.6).intersection(Composer.full)
+            out.append(SceneInfo(kind: .face, box: body.union(fb), point: CGPoint(x: fb.midX, y: fb.minY + fb.height * 0.4),
+                                 gaze: gaze, joints: [], heat: heat, symmetry: symmetry))
+        }
+        for p in people.sorted(by: { area($0) > area($1) }).prefix(2) where area(p) > 0.01 {
+            if out.contains(where: { iou($0.box, p) > 0.4 }) { continue }
+            out.append(SceneInfo(kind: .person, box: p, point: CGPoint(x: p.midX, y: p.minY + p.height * 0.18),
+                                 gaze: 0, joints: [], heat: heat, symmetry: symmetry))
+        }
+        let objs = (objectness.results?.first?.salientObjects ?? []) + (attention.results?.first?.salientObjects ?? [])
+        let ranked = objs.sorted { CGFloat($0.confidence) * sqrt(area($0.boundingBox)) > CGFloat($1.confidence) * sqrt(area($1.boundingBox)) }
+        for o in ranked {
+            let b = flip(o.boundingBox)
+            guard area(b) > 0.004, area(b) < 0.85 else { continue }
+            if out.contains(where: { iou($0.box, b) > 0.45 }) { continue }
+            out.append(SceneInfo(kind: .object, box: b, point: CGPoint(x: b.midX, y: b.midY),
+                                 gaze: 0, joints: [], heat: heat, symmetry: symmetry))
+            if out.count >= 5 { break }
+        }
+        return out
+    }
+
     /// Spiegelsymmetrie links/rechts auf einem 24 × 24 Helligkeitsraster
     static func symmetryScore(_ image: CIImage) -> CGFloat {
         let n = 24

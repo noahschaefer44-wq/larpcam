@@ -9,6 +9,7 @@ struct AutoReport: Equatable {
     var tried = 0
     var exposure = ExposureAdvice()
     var model = Aesthetics.modelName
+    var recipe: AutoRecipe.Result?
 }
 
 /// KI-Auswertung nach der Aufnahme: Horizont, bester Ausschnitt nach Ästhetik-Modell,
@@ -63,6 +64,11 @@ enum AutoEdit {
         } else {
             p.auto = true
             report.after = sA ?? sB
+        }
+
+        // Ein-Klick-Bearbeitung passend zum Motiv
+        if AppSettings.shared.autoEdit {
+            report.recipe = AutoRecipe.apply(to: &p, image: Develop.geometry(small, p), style: AppSettings.shared.editStyle)
         }
         return (p, report)
     }

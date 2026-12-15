@@ -3,6 +3,8 @@ import AVFoundation
 
 struct CameraScreen: View {
     @StateObject private var cam = CameraModel()
+    @ObservedObject private var settings = AppSettings.shared
+    @State private var showSettings = false
     @ObservedObject private var library = LibraryStore.shared
     @State private var showControls = false
     @State private var param: CameraModel.Param = .ev
@@ -49,13 +51,14 @@ struct CameraScreen: View {
         }
         .background(Palette.bg.ignoresSafeArea())
         .onAppear { cam.start() }
-        .sensoryFeedback(.impact(weight: .light), trigger: cam.aligned) { _, now in now }
+        .sensoryFeedback(.impact(weight: .light), trigger: cam.aligned) { _, now in now && settings.haptics }
         .fullScreenCover(item: $cam.job) { item in
             EditorScreen(item: item) { cam.job = nil }
         }
         .sheet(isPresented: $showLibrary) {
             LibraryScreen()
         }
+        .sheet(isPresented: $showSettings) { SettingsScreen() }
         .sheet(isPresented: $showLUTs) {
             LUTList(selected: $cam.lut)
         }
@@ -69,6 +72,8 @@ struct CameraScreen: View {
         HStack(spacing: 12) {
             GlassIcon(symbol: flashIcon, active: cam.flash != .off) { cam.cycleFlash() }
                 .accessibilityLabel("Blitz")
+            GlassIcon(symbol: "gearshape") { showSettings = true }
+                .accessibilityLabel("Einstellungen")
             Spacer()
             HStack(spacing: 0) {
                 Button { cam.setAspect(cam.aspect.next) } label: {
@@ -97,7 +102,7 @@ struct CameraScreen: View {
             .glass(Capsule())
             Spacer()
             GlassIcon(symbol: "slider.horizontal.3", active: showControls || cam.manual) { showControls.toggle() }
-                .accessibilityLabel("Einstellungen")
+                .accessibilityLabel("Manuelle Steuerung")
         }
     }
 
@@ -116,7 +121,7 @@ struct CameraScreen: View {
             if cam.denied {
                 deniedView
             } else if let r = cam.renderer {
-                MetalViewfinder(renderer: r, plan: cam.plan, roll: cam.roll, showLevel: !cam.flat,
+                MetalViewfinder(renderer: r, plan: cam.plan, roll: cam.roll, showLevel: !cam.flat && settings.showLevel,
                                 look: cam.look, lutID: cam.lut, aligned: cam.aligned)
             } else {
                 Color.black
@@ -160,7 +165,24 @@ struct CameraScreen: View {
                     }
                 }
                 Spacer()
-                lensRow
+                ZStack {
+                    lensRow
+                    HStack {
+                        Spacer()
+                        if cam.mode != .frame {
+                            Button { cam.scan() } label: {
+                                Image(systemName: "viewfinder")
+                                    .font(.system(size: 18, weight: .medium))
+                                    .foregroundStyle(cam.guide == .scanning ? Palette.acc : Palette.ink)
+                                    .frame(width: 44, height: 44)
+                                    .symbolEffect(.pulse, isActive: cam.guide == .scanning)
+                            }
+                            .buttonStyle(PressStyle())
+                            .glass(Circle())
+                            .accessibilityLabel("Scannen")
+                        }
+                    }
+                }
             }
             .padding(12)
             .opacity(cam.denied ? 0 : 1)
@@ -185,7 +207,7 @@ struct CameraScreen: View {
                 let c = CGPoint(x: v.location.x / size.width, y: v.location.y / size.height)
                 if dragStart == nil {
                     dragStart = s
-                    if let current = cam.plan?.crop, current.contains(s), cam.mode != .pose {
+                    if let current = cam.plan?.crop, cam.guide == .guiding, current.contains(s), cam.mode != .pose {
                         dragOrigin = current
                     } else {
                         dragOrigin = nil
@@ -228,6 +250,7 @@ struct CameraScreen: View {
 
     private enum Coach {
         case text(String)
+        case scan(String)
         case lens(CGFloat, String)
         case zoom(String)
         case exposure(String)
@@ -236,27 +259,31 @@ struct CameraScreen: View {
 
     private var coach: Coach {
         if cam.denied { return .text("Kein Zugriff auf die Kamera") }
-        if !cam.flat && abs(cam.roll) > 1.5 { return .text("Handy gerade halten") }
+        switch cam.guide {
+        case .scanning: return .text("Suche das beste Bild")
+        case .weak: return .scan("Kein starkes Motiv, probier einen anderen Blickwinkel")
+        case .lost: return .scan("Rahmen verloren, neu scannen")
+        case .idle:
+            if cam.mode == .frame { return .text("Zieh einen Rahmen um dein Motiv") }
+            return settings.autoScan ? .text("Halte kurz still") : .scan("Tippe zum Scannen")
+        default: break
+        }
+        if !cam.flat && settings.showLevel && abs(cam.roll) > 1.5 { return .text("Handy gerade halten") }
         if !cam.flat && !cam.front && abs(cam.pitch) > 6 && abs(cam.pitch) < 25 {
             return .text(cam.pitch > 0 ? "Weniger nach oben kippen" : "Weniger nach unten kippen")
         }
-        if cam.mode == .frame && cam.userFrame == nil { return .text("Zieh einen Rahmen um dein Motiv") }
-        if cam.weakScene && cam.userFrame == nil && cam.mode == .auto {
-            return .text("Kein starkes Motiv, such einen anderen Blickwinkel")
-        }
-        if let p = cam.plan {
+        if cam.guide == .guiding, let p = cam.plan {
+            let dx = p.crop.midX - 0.5, dy = p.crop.midY - 0.5
+            var dir: [String] = []
+            if dx > 0.035 { dir.append("rechts") } else if dx < -0.035 { dir.append("links") }
+            if dy > 0.035 { dir.append("tiefer") } else if dy < -0.035 { dir.append("höher") }
+            if !dir.isEmpty { return .text("Zum Rahmen: " + dir.joined(separator: " und ")) }
             if p.zoom > 1.08 {
+                if settings.autoZoom { return .text("Zoomt hinein") }
                 let target = cam.zoom * p.zoom
                 if let l = cam.lens(near: target) { return .lens(l, "Auf " + Fmt.zoom(l) + " wechseln") }
                 return .zoom("Auf " + Fmt.zoom(target) + " zoomen")
             }
-            let dx = p.crop.midX - 0.5, dy = p.crop.midY - 0.5
-            var dir: [String] = []
-            if dx > 0.03 { dir.append("rechts") } else if dx < -0.03 { dir.append("links") }
-            if dy > 0.03 { dir.append("tiefer") } else if dy < -0.03 { dir.append("höher") }
-            if !dir.isEmpty { return .text("Etwas " + dir.joined(separator: " und ")) }
-        } else if cam.mode == .auto {
-            return .text("Motiv suchen")
         }
         if cam.mode == .pose {
             guard let r = cam.poseResult else { return .text("Stell dich ganz ins Bild") }
@@ -265,7 +292,8 @@ struct CameraScreen: View {
         if let ev = cam.advice.evLabel, abs(cam.advice.ev) >= 0.5, Date() > cam.adviceMutedUntil {
             return .exposure((cam.advice.reason.map { $0 + "  " } ?? "") + ev)
         }
-        return .done(cam.aligned ? "Perfekt, auslösen" : "Passt so, auslösen")
+        if settings.autoCapture && cam.aligned { return .done("Halte still, löst gleich aus") }
+        return .done(cam.aligned ? "Perfekt, auslösen" : "Fast da")
     }
 
     private var coachPill: some View {
@@ -275,6 +303,7 @@ struct CameraScreen: View {
         var done = false
         switch c {
         case .text(let s): label = s; tappable = false
+        case .scan(let s): label = s
         case .lens(_, let s): label = s
         case .zoom(let s): label = s
         case .exposure(let s): label = s
@@ -285,6 +314,7 @@ struct CameraScreen: View {
             case .lens(let l, _): cam.selectLens(l)
             case .zoom: cam.applySettings()
             case .exposure: cam.applyAdvice()
+            case .scan: cam.scan()
             default: break
             }
         } label: {
@@ -531,6 +561,13 @@ struct CameraScreen: View {
             Button { cam.capture() } label: {
                 ZStack {
                     Circle().stroke(cam.aligned ? Palette.acc : Palette.ink, lineWidth: 4)
+                    if cam.autoShot > 0 {
+                        Circle()
+                            .trim(from: 0, to: cam.autoShot)
+                            .stroke(Palette.ink, style: StrokeStyle(lineWidth: 4, lineCap: .round))
+                            .rotationEffect(.degrees(-90))
+                            .padding(-8)
+                    }
                     Circle()
                         .fill(cam.aligned ? Palette.acc : Palette.ink)
                         .padding(cam.busyCapture ? 14 : 8)

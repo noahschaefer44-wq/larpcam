@@ -7,6 +7,19 @@ struct LUTInfo: Codable, Identifiable, Hashable {
     var name: String
     var category: String
     var builtIn = true
+
+    init(id: String, name: String, category: String, builtIn: Bool = true) {
+        self.id = id; self.name = name; self.category = category; self.builtIn = builtIn
+    }
+
+    /// Fehlt `builtIn` in der Datei, gilt die LUT als mitgeliefert
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        category = try c.decode(String.self, forKey: .category)
+        builtIn = try c.decodeIfPresent(Bool.self, forKey: .builtIn) ?? true
+    }
 }
 
 /// 3D-LUTs: 347 mitgelieferte Film-LUTs und eigene, importierte .cube- oder HaldCLUT-Dateien.
@@ -38,7 +51,8 @@ final class LUTStore: ObservableObject {
 
     private func reload() {
         var list: [LUTInfo] = []
-        if let url = Bundle.main.url(forResource: "index", withExtension: "json", subdirectory: "LUTs"),
+        if let url = Bundle.main.url(forResource: "index", withExtension: "json", subdirectory: "LUTs")
+            ?? Bundle.main.url(forResource: "index", withExtension: "json"),
            let data = try? Data(contentsOf: url),
            let items = try? JSONDecoder().decode([LUTInfo].self, from: data) {
             list = items
@@ -66,7 +80,7 @@ final class LUTStore: ObservableObject {
         lock.unlock()
         guard let info = info(id) else { return nil }
         let url = info.builtIn
-            ? Bundle.main.url(forResource: id, withExtension: "lut", subdirectory: "LUTs")
+            ? (Bundle.main.url(forResource: id, withExtension: "lut", subdirectory: "LUTs") ?? Bundle.main.url(forResource: id, withExtension: "lut"))
             : userDir.appendingPathComponent(id + ".lut")
         guard let url, let raw = try? Data(contentsOf: url) else { return nil }
         let n = LUTStore.size

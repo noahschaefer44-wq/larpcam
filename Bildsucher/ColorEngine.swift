@@ -18,12 +18,12 @@ enum FilmLook: String, Codable, CaseIterable, Identifiable {
     var preset: Preset {
         switch self {
         case .natural: return Preset()
-        case .warm: return Preset(grain: 0.25, halation: 0.2, fade: 0.1, vignette: 0.15)
-        case .clear: return Preset(grain: 0.12, halation: 0.05, fade: 0, vignette: 0.05)
-        case .night: return Preset(grain: 0.5, halation: 0.45, fade: 0.05, vignette: 0.25)
-        case .faded: return Preset(grain: 0.2, halation: 0.1, fade: 0.45, vignette: 0.1)
-        case .cine: return Preset(grain: 0.15, halation: 0.3, fade: 0.1, vignette: 0.3)
-        case .silver: return Preset(grain: 0.35, halation: 0, fade: 0.08, vignette: 0.2)
+        case .warm: return Preset(grain: 0.15, halation: 0.12, fade: 0.06, vignette: 0.1)
+        case .clear: return Preset(grain: 0.05, halation: 0.03, fade: 0, vignette: 0.04)
+        case .night: return Preset(grain: 0.3, halation: 0.25, fade: 0.03, vignette: 0.15)
+        case .faded: return Preset(grain: 0.12, halation: 0.06, fade: 0.3, vignette: 0.06)
+        case .cine: return Preset(grain: 0.1, halation: 0.18, fade: 0.05, vignette: 0.18)
+        case .silver: return Preset(grain: 0.2, halation: 0, fade: 0.04, vignette: 0.12)
         }
     }
 

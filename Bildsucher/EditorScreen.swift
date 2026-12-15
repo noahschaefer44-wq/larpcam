@@ -48,6 +48,7 @@ final class EditorModel: ObservableObject {
                     await MainActor.run {
                         self.params = p
                         self.report = report
+                        self.recipe = report.recipe
                         self.aiCrop = p.crop
                         self.analyzing = false
                         self.item.analyzed = true
@@ -114,6 +115,23 @@ final class EditorModel: ObservableObject {
                 if let cg = Composer.ctx.createCGImage(img, from: img.extent) { out[l] = UIImage(cgImage: cg) }
             }
             DispatchQueue.main.async { self.lookThumbs = out }
+        }
+    }
+
+    @Published var recipe: AutoRecipe.Result?
+
+    /// Ein Klick: Look, Licht und Farbe passend zum Motiv
+    func autoEdit() {
+        let p0 = params
+        queue.async {
+            guard let proxy = self.proxy else { return }
+            var p = p0
+            let small = Composer.downscaled(proxy, maxSide: 600)
+            let r = AutoRecipe.apply(to: &p, image: Develop.geometry(small, p), style: AppSettings.shared.editStyle)
+            DispatchQueue.main.async {
+                self.params = p
+                self.recipe = r
+            }
         }
     }
 
@@ -304,7 +322,9 @@ struct EditorScreen: View {
             } else if let r = m.report {
                 Text("Bildwertung \(Fmt.score(r.after))")
                     .foregroundStyle(Palette.ink)
-                Text("vorher \(Fmt.score(r.before)) · \(r.tried) Ausschnitte geprüft")
+                Text("vorher \(Fmt.score(r.before))" + (m.recipe.map { " · " + $0.name } ?? " · \(r.tried) Ausschnitte"))
+            } else if let rc = m.recipe {
+                Text("Automatisch: " + rc.name)
             } else {
                 Text("Gedrückt halten für das Original")
             }
@@ -461,18 +481,22 @@ struct LooksTool: View {
     var body: some View {
         VStack(spacing: 10) {
             HStack(spacing: 8) {
-                segment("Bildsucher", on: !luts) { luts = false }
-                segment("Film-LUTs", on: luts) { luts = true }
+                Button { m.autoEdit() } label: {
+                    Text("Auto")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(Palette.onAcc)
+                        .padding(.horizontal, 14)
+                        .frame(height: 28)
+                }
+                .buttonStyle(PressStyle())
+                .glass(Capsule(), tint: Palette.acc)
+                .accessibilityLabel("Automatisch bearbeiten")
+                segment("Looks", on: !luts) { luts = false }
+                segment("LUTs", on: luts) { luts = true }
                 Spacer()
                 if luts {
-                    Button { importing = true } label: {
-                        Label("Importieren", systemImage: "square.and.arrow.down")
-                            .font(.system(size: 13, weight: .medium))
-                            .foregroundStyle(Palette.ink)
-                            .padding(.horizontal, 12)
-                            .frame(height: 28)
-                    }
-                    .glass(Capsule())
+                    GlassIcon(symbol: "square.and.arrow.down", size: 32) { importing = true }
+                        .accessibilityLabel("LUT importieren")
                 }
             }
             .padding(.horizontal, 16)

@@ -129,22 +129,22 @@ enum Develop {
             ])
         }
         if p.grain > 0, let noise = CIFilter(name: "CIRandomGenerator")?.outputImage {
-            let k = max(1, m / 1400)
-            let mono = noise.transformed(by: CGAffineTransform(scaleX: k, y: k))
+            // Feines, einfarbiges Korn: Rauschen um 0 zentriert, Alpha 0, dann addiert.
+            // Stärker in den Mitteltönen, wie bei echtem Film.
+            let k = max(1, m / 1600)
+            let a = p.grain * 0.14
+            let grain = noise
+                .transformed(by: CGAffineTransform(scaleX: k, y: k))
                 .applyingFilter("CIColorMatrix", parameters: [
-                    "inputRVector": CIVector(x: 0.33, y: 0.33, z: 0.33, w: 0),
-                    "inputGVector": CIVector(x: 0.33, y: 0.33, z: 0.33, w: 0),
-                    "inputBVector": CIVector(x: 0.33, y: 0.33, z: 0.33, w: 0),
-                    "inputAVector": CIVector(x: 0, y: 0, z: 0, w: 1)
+                    "inputRVector": CIVector(x: a, y: 0, z: 0, w: 0),
+                    "inputGVector": CIVector(x: a, y: 0, z: 0, w: 0),
+                    "inputBVector": CIVector(x: a, y: 0, z: 0, w: 0),
+                    "inputAVector": CIVector(x: 0, y: 0, z: 0, w: 0),
+                    "inputBiasVector": CIVector(x: -a / 2, y: -a / 2, z: -a / 2, w: 0)
                 ])
-            let a = p.grain * 0.45
-            let centered = mono.applyingFilter("CIColorMatrix", parameters: [
-                "inputRVector": CIVector(x: a, y: 0, z: 0, w: 0),
-                "inputGVector": CIVector(x: 0, y: a, z: 0, w: 0),
-                "inputBVector": CIVector(x: 0, y: 0, z: a, w: 0),
-                "inputBiasVector": CIVector(x: 0.5 - a / 2, y: 0.5 - a / 2, z: 0.5 - a / 2, w: 0)
-            ]).cropped(to: e)
-            img = centered.applyingFilter("CISoftLightBlendMode", parameters: [kCIInputBackgroundImageKey: img])
+                .applyingGaussianBlur(sigma: 0.45 * k)
+                .cropped(to: e)
+            img = grain.applyingFilter("CIAdditionCompositing", parameters: [kCIInputBackgroundImageKey: img])
         }
         return img
     }

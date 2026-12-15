@@ -35,6 +35,11 @@ final class CameraModel: NSObject, ObservableObject {
     @Published var denied = false
     @Published var look: FilmLook = .natural
     @Published var lut: String?
+    /// Zustand der Führung, wie bei Framed: scannen, Rahmen festlegen, hinführen
+    enum Guide: Equatable { case idle, scanning, guiding, reached, weak, lost }
+    @Published var guide: Guide = .idle
+    /// Fortschritt des automatischen Auslösens, 0 bis 1
+    @Published var autoShot: Double = 0
     /// Die KI findet hier kein lohnendes Motiv
     @Published var weakScene = false
     @Published var adviceMutedUntil = Date.distantPast
@@ -73,22 +78,27 @@ final class CameraModel: NSObject, ObservableObject {
 
     // nur auf analysisQ
     private var lastAnalysis = CACurrentMediaTime()
-    private var lastDetect = 0.0
     private var lastScore = 0.0
     private var scoring = false
     private var scene: SceneInfo?
-    private var rawCrop: CGRect?
     private var frameRect: CGRect?
     private var filter = PlanFilter()
     private let sequence = VNSequenceRequestHandler()
     private var tracker: VNTrackObjectRequest?
-    private var trackingFrame = false
     private var vis = Composer.full
     private var wantedFrame: CGRect??
     private var currentPose: Pose?
-    private var cropScore: CGFloat = -10
     private var lowStreak = 0
     private var highStreak = 0
+    private var scanRequested = false
+    private var guideState: Guide = .idle
+    private var lastPoseScan = 0.0
+    private var steadySince: Date?
+    private var movingSince: Date?
+    private var reachedSince: Date?
+    private var zoomingUntil = Date.distantPast
+    private var cooldownUntil = Date.distantPast
+    let settings = AppSettings.shared
 
     // Aufnahme
     private var rawData: Data?
@@ -115,7 +125,7 @@ final class CameraModel: NSObject, ObservableObject {
             denied = true
         }
         startMotion()
-        setAspect(aspect)
+        setAspect(settings.defaultAspect)
         setPose(pose)
     }
 
@@ -231,12 +241,16 @@ final class CameraModel: NSObject, ObservableObject {
         guard motion.isDeviceMotionAvailable else { return }
         motion.deviceMotionUpdateInterval = 1.0 / 60
         motion.startDeviceMotionUpdates(to: .main) { [weak self] m, _ in
-            guard let self, let g = m?.gravity else { return }
+            guard let self, let m else { return }
+            let g = m.gravity
             self.flat = abs(g.z) > 0.8
             let r = atan2(g.x, -g.y) * 180 / .pi
             let p = atan2(g.z, -g.y) * 180 / .pi
             self.roll += (r - self.roll) * 0.25
             self.pitch += (p - self.pitch) * 0.25
+            let rate = m.rotationRate
+            let speed = sqrt(rate.x * rate.x + rate.y * rate.y + rate.z * rate.z)
+            self.motionTick(speed: speed)
             self.updateAligned()
         }
     }
@@ -246,13 +260,54 @@ final class CameraModel: NSObject, ObservableObject {
     /// Rahmen im Sucher setzen (normalisiert im sichtbaren Bereich). Wird danach verfolgt.
     func setFrame(_ r: CGRect) {
         userFrame = r
-        plan = CropEngine.plan(r, subject: CGPoint(x: r.midX, y: r.midY))
-        analysisQ.async { self.wantedFrame = .some(r) }
+        plan = guidePlan(r)
+        guide = .guiding
+        analysisQ.async { self.wantedFrame = .some(r); self.guideState = .guiding }
     }
 
     func clearFrame() {
         userFrame = nil
-        analysisQ.async { self.wantedFrame = .some(nil) }
+        plan = nil
+        guide = .idle
+        analysisQ.async { self.wantedFrame = .some(nil); self.guideState = .idle }
+    }
+
+    /// Szene neu scannen: die KI wählt das beste Bild und legt einen festen Rahmen darauf
+    func scan() {
+        guard mode != .frame || userFrame == nil else { return }
+        userFrame = nil
+        guide = .scanning
+        weakScene = false
+        analysisQ.async { self.scanRequested = true; self.guideState = .scanning }
+    }
+
+    /// Anzeige: Kreis in der Bildmitte, Pfeil zur Mitte des Rahmens
+    func guidePlan(_ r: CGRect) -> Plan {
+        Plan(crop: r, subject: CGPoint(x: 0.5, y: 0.5), target: CGPoint(x: r.midX, y: r.midY))
+    }
+
+    /// Bewegung des iPhones: Stillhalten startet den Scan, starkes Bewegen beendet ein erreichtes Ziel
+    private func motionTick(speed: Double) {
+        let now = Date()
+        if speed < 0.12 {
+            movingSince = nil
+            if steadySince == nil { steadySince = now }
+        } else {
+            steadySince = nil
+            if speed > 0.6 && movingSince == nil { movingSince = now }
+        }
+        if settings.autoScan, mode != .frame, userFrame == nil, now > cooldownUntil,
+           guide == .idle || guide == .lost || guide == .weak,
+           let st = steadySince, now.timeIntervalSince(st) > (guide == .weak ? 2.5 : 0.8) {
+            steadySince = nil
+            scan()
+        }
+        if guide == .reached, let mv = movingSince, now.timeIntervalSince(mv) > 0.6 {
+            movingSince = nil
+            plan = nil
+            guide = .idle
+            analysisQ.async { self.guideState = .idle; self.frameRect = nil; self.tracker = nil }
+        }
     }
 
     // MARK: Objektiv und Zoom
@@ -389,7 +444,7 @@ final class CameraModel: NSObject, ObservableObject {
 
     // MARK: Ausrichtung mit Hysterese
 
-    /// Wie nah der Sucher am Vorschlag ist, 0 bis 1
+    /// Wie nah der Sucher am Rahmen ist, 0 bis 1
     var alignScore: Double {
         var s = 1.0
         if let p = plan {
@@ -398,17 +453,31 @@ final class CameraModel: NSObject, ObservableObject {
             s -= max(0, Double(p.zoom) - 1) * 1.2
         }
         if !flat { s -= max(0, abs(roll) - 1) * 0.08 }
-        if mode == .pose {
-            s = min(s, poseResult?.score ?? 0)
-        }
+        if mode == .pose { s = min(s, poseResult?.score ?? 0) }
         return max(0, min(1, s))
     }
 
     private func updateAligned() {
-        let s = alignScore
-        let ready = plan != nil || mode == .pose
+        let ready = guide == .reached || guide == .guiding || mode == .pose
+        let s = guide == .reached ? max(alignScore, 0.9) : alignScore
         if !aligned && ready && s >= 0.85 { aligned = true }
         else if aligned && (s < 0.78 || !ready) { aligned = false }
+
+        // Automatisch auslösen, wenn alles eine Weile passt
+        if settings.autoCapture && aligned && !busyCapture && Date() > cooldownUntil {
+            if reachedSince == nil { reachedSince = Date() }
+            let t = Date().timeIntervalSince(reachedSince!)
+            autoShot = min(1, t / 1.2)
+            if t >= 1.2 {
+                reachedSince = nil
+                autoShot = 0
+                cooldownUntil = Date().addingTimeInterval(2.5)
+                capture()
+            }
+        } else {
+            reachedSince = nil
+            if autoShot != 0 { autoShot = 0 }
+        }
     }
 
     // MARK: Auslösen
@@ -460,66 +529,75 @@ final class CameraModel: NSObject, ObservableObject {
         let now = CACurrentMediaTime()
         let dt = min(0.5, now - lastAnalysis)
         lastAnalysis = now
-        let thermal = ProcessInfo.processInfo.thermalState
-        let detectEvery = thermal == .serious || thermal == .critical ? 0.6 : 0.25
 
         if let w = wantedFrame {
             wantedFrame = nil
             frameRect = w
             filter.reset()
-            if let r = w { startTracker(toFull(r)); trackingFrame = true } else { tracker = nil; trackingFrame = false }
+            if let r = w { startTracker(toFull(r)) } else { tracker = nil }
         }
 
         let image = CIImage(cvPixelBuffer: pb)
         let visImage = Composer.crop(image, vis)
 
-        if now - lastDetect > detectEvery || (tracker == nil && frameRect == nil) {
-            lastDetect = now
-            let small = Composer.downscaled(visImage, maxSide: 480)
-            scene = SceneAnalyzer.analyze(small, pose: true)
-            if frameRect == nil {
-                if let info = scene {
-                    rawCrop = choose(info)
-                    startTracker(toFull(info.box))
-                    trackingFrame = false
-                } else {
-                    rawCrop = nil
-                    cropScore = -10
-                    tracker = nil
-                }
-            }
-        } else if let tb = track(pb) {
-            let vb = toVis(tb)
-            if trackingFrame, let f = frameRect {
-                let moved = CGRect(x: vb.midX - f.width / 2, y: vb.midY - f.height / 2, width: f.width, height: f.height)
-                frameRect = moved
-            } else if var info = scene {
-                let dx = vb.midX - info.box.midX, dy = vb.midY - info.box.midY
-                info.box = vb
-                info.point = CGPoint(x: info.point.x + dx, y: info.point.y + dy)
-                info.named = info.named.mapValues { CGPoint(x: $0.x + dx, y: $0.y + dy) }
-                scene = info
-                if let c = rawCrop { rawCrop = CropEngine.clamp(c.offsetBy(dx: dx, dy: dy)) }
+        // 1 Scan: einmal das beste Bild suchen und festhalten
+        if scanRequested {
+            scanRequested = false
+            runScan(visImage)
+        }
+
+        // 2 Rahmen verfolgen, ohne neu zu wählen
+        var state = guideState
+        if state == .guiding, frameRect != nil {
+            if let tb = track(pb) {
+                let vb = toVis(tb)
+                let side = (vb.width + vb.height) / 2
+                frameRect = CGRect(x: vb.midX - side / 2, y: vb.midY - side / 2, width: side, height: side)
+            } else {
+                state = .lost
+                frameRect = nil
+                filter.reset()
             }
         }
 
-        let adv = ExposureMeter.measure(pb, subject: scene.map { toFull($0.box) })
-        var smoothed: Plan?
-        if let f = frameRect {
-            smoothed = filter.update(CropEngine.plan(f, subject: CGPoint(x: f.midX, y: f.midY)), dt: max(0.016, dt), clampCrop: false)
-        } else if let c = rawCrop, let s = scene {
-            smoothed = filter.update(CropEngine.plan(c, subject: s.point), dt: max(0.016, dt), clampCrop: true)
-        } else {
-            filter.reset()
+        // 3 Motiv für Pose und Belichtung, seltener
+        let thermal = ProcessInfo.processInfo.thermalState
+        let every = thermal == .serious || thermal == .critical ? 1.0 : 0.4
+        if now - lastPoseScan > every {
+            lastPoseScan = now
+            scene = SceneAnalyzer.analyze(Composer.downscaled(visImage, maxSide: 480), pose: currentPose != nil)
         }
+
+        var smoothed: Plan?
+        if state == .guiding, let f = frameRect {
+            let p = filter.update(CropEngine.plan(f, subject: CGPoint(x: f.midX, y: f.midY)), dt: max(0.016, dt), clampCrop: false)
+            smoothed = guidePlan(p.crop)
+            // Ziel erreicht: Rahmen füllt das Bild
+            let c = p.crop
+            if abs(c.midX - 0.5) < 0.035 && abs(c.midY - 0.5) < 0.035 && c.width > 0.9 {
+                state = .reached
+                frameRect = nil
+                tracker = nil
+                smoothed = guidePlan(Composer.full)
+            }
+        } else if state == .reached {
+            smoothed = guidePlan(Composer.full)
+        }
+        guideState = state
+
+        let adv = ExposureMeter.measure(pb, subject: scene.map { toFull($0.box) })
         let personBox = scene.flatMap { $0.kind == .object ? nil : $0.box }
         let poseRes = currentPose.flatMap { p in scene.flatMap { PoseMatcher.match(p, live: $0.named) } }
         let currentFrame = frameRect
-
         let d = device
         DispatchQueue.main.async {
-            self.plan = self.weakScene && self.userFrame == nil ? nil : smoothed
-            if self.userFrame != nil, let f = currentFrame { self.userFrame = f }
+            if self.guide != .scanning || state == .weak || state == .guiding || state == .reached {
+                if state != self.guide { self.guide = state }
+            }
+            self.plan = smoothed
+            if self.userFrame != nil {
+                if let f = currentFrame { self.userFrame = f } else if state != .guiding { self.userFrame = nil }
+            }
             self.personBox = personBox
             if self.mode == .pose { self.poseResult = poseRes }
             if adv != self.advice { self.advice = adv }
@@ -527,70 +605,106 @@ final class CameraModel: NSObject, ObservableObject {
                 self.iso = d.iso
                 self.shutter = d.exposureDuration.seconds
             }
+            self.autoZoomIfCentered()
             self.updateAligned()
         }
 
-        // Ästhetik-Bewertung des Sucherbilds etwa einmal pro Sekunde
+        // Live-Bildwertung etwa einmal pro Sekunde
         if !scoring, now - lastScore > 1 {
             let small = Composer.downscaled(visImage, maxSide: 512)
             if let cg = Composer.ctx.createCGImage(small, from: small.extent) {
                 lastScore = now
                 scoring = true
-                let hasPerson = scene.map { $0.kind != .object } ?? false
-                let hasSubject = scene != nil
                 Task {
                     let r = await Aesthetics.evaluate(cg)
-                    self.analysisQ.async {
-                        self.scoring = false
-                        // Schwache Szene: niedrige Wertung mehrmals hintereinander, kein Mensch im Bild
-                        let s = r?.score ?? 0
-                        if !hasPerson && (s < -0.2 || !hasSubject) { self.lowStreak += 1; self.highStreak = 0 }
-                        else if s > -0.05 || hasPerson { self.highStreak += 1; self.lowStreak = 0 }
-                        let weak: Bool? = self.lowStreak >= 2 ? true : (self.highStreak >= 1 ? false : nil)
-                        DispatchQueue.main.async {
-                            self.liveScore = r?.score
-                            if let weak, weak != self.weakScene { self.weakScene = weak }
-                        }
-                    }
+                    await MainActor.run { self.liveScore = r?.score }
+                    self.analysisQ.async { self.scoring = false }
                 }
             }
         }
     }
 
-    /// Wählt den Ausschnitt mit Hysterese: Ein neuer Vorschlag ersetzt den alten nur,
-    /// wenn er deutlich besser ist. Ist das aktuelle Bild schon fast so gut, bleibt es ganz.
-    private func choose(_ info: SceneInfo) -> CGRect {
-        let best = CropEngine.ranked(info, limit: 1).first ?? Composer.full
-        let bestScore = CropEngine.score(best, info)
-        let fullScore = CropEngine.score(Composer.full, info)
-        if fullScore >= bestScore - 0.12 {
-            cropScore = fullScore
-            return Composer.full
-        }
-        if let current = rawCrop {
-            let cur = CropEngine.score(current, info)
-            if cur > -9 && bestScore < cur + 0.15 {
-                cropScore = cur
-                return current
+    /// Wie bei Framed: alle Motive finden, für jedes die besten Ausschnitte bilden,
+    /// von der KI bewerten lassen und das beste als festen Rahmen setzen
+    private func runScan(_ visImage: CIImage) {
+        let small = Composer.downscaled(visImage, maxSide: 512)
+        let subjects = SceneAnalyzer.subjects(small)
+        guard let fullCG = Composer.ctx.createCGImage(small, from: small.extent) else { return }
+        let fullScore = Aesthetics.evaluateSync(fullCG)
+
+        var cands: [(CGRect, CGFloat, Bool)] = []
+        for s in subjects {
+            for c in CropEngine.ranked(s, limit: 3) where !cands.contains(where: { SceneAnalyzer.iou($0.0, c) > 0.85 }) {
+                cands.append((c, CropEngine.score(c, s), s.kind != .object))
             }
         }
-        cropScore = bestScore
-        return best
+        cands = Array(cands.sorted { $0.1 > $1.1 }.prefix(8))
+
+        var best: (CGRect, Float, Bool)?
+        if let top = cands.first?.1 {
+            for (c, rule, person) in cands {
+                let cropped = Composer.crop(small, c)
+                guard let cg = Composer.ctx.createCGImage(cropped, from: cropped.extent),
+                      let r = Aesthetics.evaluateSync(cg) else { continue }
+                let total = r.score + Float(max(-2, rule - top)) * 0.15
+                if best == nil || total > best!.1 { best = (c, total, person) }
+            }
+        }
+
+        let hasPerson = subjects.contains { $0.kind != .object }
+        let full = fullScore?.score ?? 0
+        var state: Guide
+        var frame: CGRect?
+        if subjects.isEmpty || (!hasPerson && max(full, best?.1 ?? -1) < -0.25) || (fullScore?.utility == true && !hasPerson) {
+            state = .weak
+        } else if let b = best, b.1 > full + 0.05 {
+            state = .guiding
+            frame = b.0
+        } else {
+            state = .reached
+        }
+
+        guideState = state
+        frameRect = frame
+        filter.reset()
+        if let f = frame { startTracker(toFull(f)) } else { tracker = nil }
+        DispatchQueue.main.async {
+            self.guide = state
+            self.weakScene = state == .weak
+            self.plan = frame.map { self.guidePlan($0) } ?? (state == .reached ? self.guidePlan(Composer.full) : nil)
+            if state == .reached && self.settings.haptics { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
+        }
+    }
+
+    /// Steht der Rahmen mittig, zoomt die Kamera selbst hinein
+    private func autoZoomIfCentered() {
+        guard settings.autoZoom, guide == .guiding, let p = plan, Date() > zoomingUntil, let d = device else { return }
+        let c = p.crop
+        guard abs(c.midX - 0.5) < 0.05, abs(c.midY - 0.5) < 0.05, c.width < 0.88 else { return }
+        zoomingUntil = Date().addingTimeInterval(1.5)
+        sessionQ.async {
+            guard (try? d.lockForConfiguration()) != nil else { return }
+            let maxZoom = min(d.maxAvailableVideoZoomFactor, self.baseZoom * 10)
+            let target = min(max(d.videoZoomFactor / max(0.1, c.width), d.minAvailableVideoZoomFactor), maxZoom)
+            d.ramp(toVideoZoomFactor: target, withRate: 3)
+            d.unlockForConfiguration()
+            DispatchQueue.main.async { self.zoom = target / self.baseZoom }
+        }
     }
 
     private func startTracker(_ full: CGRect) {
         let box = full.intersection(Composer.full)
-        guard !box.isNull, box.width * box.height < 0.7, box.width > 0.02 else { tracker = nil; return }
+        guard !box.isNull, box.width > 0.02 else { tracker = nil; return }
         let vb = CGRect(x: box.minX, y: 1 - box.maxY, width: box.width, height: box.height)
         let req = VNTrackObjectRequest(detectedObjectObservation: VNDetectedObjectObservation(boundingBox: vb))
-        req.trackingLevel = .fast
+        req.trackingLevel = .accurate
         tracker = req
     }
 
     private func track(_ pb: CVPixelBuffer) -> CGRect? {
         guard let req = tracker else { return nil }
         do { try sequence.perform([req], on: pb, orientation: .up) } catch { tracker = nil; return nil }
-        guard let obs = req.results?.first as? VNDetectedObjectObservation, obs.confidence > 0.3 else {
+        guard let obs = req.results?.first as? VNDetectedObjectObservation, obs.confidence > 0.25 else {
             tracker = nil
             return nil
         }

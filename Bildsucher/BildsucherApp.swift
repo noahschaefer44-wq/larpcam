@@ -4,9 +4,21 @@ import SwiftUI
 struct BildsucherApp: App {
     var body: some Scene {
         WindowGroup {
-            CameraScreen()
+            RootView()
                 .preferredColorScheme(.dark)
                 .statusBarHidden(true)
+        }
+    }
+}
+
+struct RootView: View {
+    @ObservedObject private var settings = AppSettings.shared
+
+    var body: some View {
+        if settings.onboarded {
+            CameraScreen()
+        } else {
+            OnboardingView()
         }
     }
 }
