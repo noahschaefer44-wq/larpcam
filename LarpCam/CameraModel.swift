@@ -6,11 +6,13 @@ import SwiftUI
 
 final class CameraModel: NSObject, ObservableObject {
     enum Mode: String, CaseIterable, Identifiable {
-        case auto = "Auto", pose = "Rollen", macro = "Makro", food = "Essen", pet = "Tier", night = "Nacht",
+        case timelapse = "Zeitraffer", slowmo = "Zeitlupe", cinema = "Kino", video = "Video",
+             auto = "Foto", pose = "Rollen", macro = "Makro", food = "Essen", pet = "Tier", night = "Nacht",
              longExposure = "Langzeit", booth = "Automat", double = "Doppel", disposable = "Einweg", text = "Text"
         var id: String { rawValue }
         /// Modi mit Scan, Rahmen und Pfeil
-        var guided: Bool { self == .auto || self == .pose || self == .food || self == .pet }
+        var guided: Bool { [.auto, .pose, .food, .pet, .video, .cinema].contains(self) }
+        var isVideo: Bool { [.timelapse, .slowmo, .cinema, .video].contains(self) }
     }
     enum CaptureKind { case normal, burst, stack, bracket, booth, double, disposable }
     enum Param: String, CaseIterable, Identifiable {
@@ -82,6 +84,16 @@ final class CameraModel: NSObject, ObservableObject {
     @Published var faceDark = false
     /// Kamerasteuerung zeigt ihr Overlay: eigene Leisten ausblenden
     @Published var controlsFullscreen = false
+    // Video
+    @Published var videoRecording = false
+    @Published var videoTime = 0.0
+    @Published var audioLevel: Float = 0
+    @Published var videoTip: String?
+    @Published var activeQuality = VideoQuality.from("2160p60")
+    @Published var storageMinutes: Int?
+    @Published var cinemaBlur = 0.6
+    @Published var lastClip: LibraryItem?
+    @Published var lastClipOpen: LibraryItem?
 
     // Hardware
     @Published var front = false
@@ -100,6 +112,25 @@ final class CameraModel: NSObject, ObservableObject {
 
     private let photoOut = AVCapturePhotoOutput()
     private let videoOut = AVCaptureVideoDataOutput()
+    // Video
+    private let audioOut = AVCaptureAudioDataOutput()
+    private var audioInput: AVCaptureDeviceInput?
+    let fx = VideoFX()
+    private var recorder: VideoRecorder?          // nur auf videoQ
+    private var videoActive = false               // nur auf videoQ
+    private var followActive = false              // nur auf videoQ
+    private var recordFPS = 30.0                  // nur auf videoQ
+    private var audioHint: CMFormatDescription?   // nur auf videoQ
+    private var lastLevel = 0.0
+    private var recordTimer: Timer?
+    private var recordStart = Date()
+    private var frameAspect: CGFloat = 3.0 / 4.0
+    private var photoAspect: AspectRatio = .r3x4
+    private var lastCinema = 0.0                  // analysisQ
+    private var cinemaFocus: CGPoint?             // analysisQ
+    private var tipSince = 0.0
+    private var lastSpeed = 0.0
+    private var isRecordingFlag = false           // analysisQ
     private let sessionQ = DispatchQueue(label: "larpcam.session", qos: .userInitiated)
     private let videoQ = DispatchQueue(label: "larpcam.video", qos: .userInteractive)
     private let analysisQ = DispatchQueue(label: "larpcam.analysis", qos: .utility)
@@ -213,6 +244,7 @@ final class CameraModel: NSObject, ObservableObject {
         guard !busyCapture else { return }
         if countdown != nil { countdown = nil; boothLeft = 0; return }
         if recording != nil { stopTrails(); return }
+        if mode.isVideo { videoRecording ? stopRecording() : startRecording(); return }
         switch mode {
         case .longExposure: startTrails(); return
         case .booth: startBooth(); return
@@ -329,6 +361,7 @@ final class CameraModel: NSObject, ObservableObject {
             self.orientConnections()
             self.session.commitConfiguration()
             self.afterDeviceChange()
+            DispatchQueue.main.async { if self.mode.isVideo { self.switchCaptureMode(self.mode) } }
         }
     }
 
@@ -341,7 +374,8 @@ final class CameraModel: NSObject, ObservableObject {
 
     func setAspect(_ a: AspectRatio) {
         aspect = a
-        let v = a.visible(in: 3.0 / 4.0)
+        if !mode.isVideo { photoAspect = a }
+        let v = a.visible(in: frameAspect)
         clearFrame()
         let ar = a.value
         analysisQ.async { self.vis = v; self.visAspect = ar; self.filter.reset() }
@@ -413,7 +447,7 @@ final class CameraModel: NSObject, ObservableObject {
             steadySince = nil
             if speed > 0.6 && movingSince == nil { movingSince = now }
         }
-        if settings.autoScan, mode.guided, userFrame == nil, now > cooldownUntil, countdown == nil,
+        if settings.autoScan, mode.guided, !videoRecording, userFrame == nil, now > cooldownUntil, countdown == nil,
            guide == .idle || guide == .lost || guide == .weak,
            let st = steadySince, now.timeIntervalSince(st) > (guide == .weak ? 2.5 : 0.8) {
             steadySince = nil
@@ -490,7 +524,7 @@ final class CameraModel: NSObject, ObservableObject {
     /// Fokus und Belichtung auf einen Punkt im Sucher (normalisiert im sichtbaren Bereich)
     func focusTap(at p: CGPoint) {
         guard let d = device else { return }
-        let v = aspect.visible(in: 3.0 / 4.0)
+        let v = aspect.visible(in: frameAspect)
         var fx = v.minX + p.x * v.width
         let fy = v.minY + p.y * v.height
         if front { fx = 1 - fx }
@@ -744,7 +778,10 @@ final class CameraModel: NSObject, ObservableObject {
         }
 
         var smoothed: Plan?
-        if state == .guiding, let f = frameRect {
+        if isRecordingFlag {
+            state = .idle
+            frameRect = nil
+        } else if state == .guiding, let f = frameRect {
             let p = filter.update(CropEngine.plan(f, subject: CGPoint(x: f.midX, y: f.midY)), dt: max(0.016, dt), clampCrop: false)
             smoothed = guidePlan(p.crop)
             // Ziel erreicht: Rahmen füllt das Bild
@@ -762,6 +799,7 @@ final class CameraModel: NSObject, ObservableObject {
 
         let adv = ExposureMeter.measure(pb, subject: scene.map { toFull($0.box) })
         modeAnalyze(visImage, now: now, faceInShadow: scene?.kind == .face && adv.backlit)
+        videoAnalyze(image, now: now, subject: scene.map { toFull($0.box) }, exposure: adv)
         let personBox = scene.flatMap { $0.kind == .object ? nil : $0.box }
         let ar = visAspect
         let poseRes = currentPose.flatMap { p in scene.flatMap { PoseMatcher.match(p, live: $0.named, aspect: ar) } }
@@ -920,15 +958,37 @@ final class CameraModel: NSObject, ObservableObject {
     }
 }
 
-extension CameraModel: AVCaptureVideoDataOutputSampleBufferDelegate {
+extension CameraModel: AVCaptureVideoDataOutputSampleBufferDelegate, AVCaptureAudioDataOutputSampleBufferDelegate {
     func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
+        if output === audioOut {
+            audioHint = CMSampleBufferGetFormatDescription(sampleBuffer)
+            recorder?.append(audio: sampleBuffer)
+            let now = CACurrentMediaTime()
+            if now - lastLevel > 0.1 {
+                lastLevel = now
+                let l = AudioMeter.level(sampleBuffer)
+                DispatchQueue.main.async { self.audioLevel = l }
+            }
+            return
+        }
         guard let pb = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
         // Der Sucher bekommt jeden Frame, die KI höchstens 12 pro Sekunde
         let frameImage = CIImage(cvPixelBuffer: pb)
-        renderer?.push(frameImage)
+        if videoActive {
+            let following = recorder != nil && followActive
+            if following { fx.stepFollow(fps: recordFPS) }
+            let base = fx.process(frameImage, look: false, following: following)
+            renderer?.push(base)
+            if let rec = recorder {
+                rec.append(fx.process(frameImage, look: true, following: following), at: CMSampleBufferGetPresentationTimeStamp(sampleBuffer))
+            }
+        } else {
+            renderer?.push(frameImage)
+        }
         if trailActive { feedTrails(frameImage) }
         let now = CACurrentMediaTime()
-        guard !inFlight, now - lastSubmit >= 1.0 / 12 else { return }
+        let rate = recorder != nil ? 6.0 : 12.0
+        guard !inFlight, now - lastSubmit >= 1.0 / rate else { return }
         inFlight = true
         lastSubmit = now
         analysisQ.async {
@@ -1141,7 +1201,10 @@ extension CameraModel {
     func setMode(_ m: Mode) {
         guard m != mode else { return }
         if recording != nil { stopTrails() }
+        if videoRecording { stopRecording() }
+        let old = mode
         mode = m
+        if m.isVideo || old.isVideo { switchCaptureMode(m) }
         suggested = nil
         clearFrame()
         doubleFirst = nil
@@ -1186,6 +1249,7 @@ extension CameraModel {
     // Bewegungssensor pro Modus
 
     func modeMotion(gravity g: CMAcceleration, speed: Double) {
+        lastSpeed = speed
         // Wasserwaage rastet mit leichtem Klick ein
         let level = abs(roll) < 0.6 && !flat
         if level && !wasLevel && settings.haptics { UIImpactFeedbackGenerator(style: .light).impactOccurred(intensity: 0.6) }
@@ -1668,4 +1732,198 @@ extension CameraModel: AVCaptureSessionControlsDelegate {
         DispatchQueue.main.async { self.controlsFullscreen = false }
     }
     func sessionControlsDidBecomeInactive(_ session: AVCaptureSession) {}
+}
+
+// MARK: - Video
+
+extension CameraModel {
+    /// Wechsel zwischen Foto- und Video-Aufbau der Session
+    func switchCaptureMode(_ m: Mode) {
+        let q: VideoQuality
+        switch m {
+        case .slowmo: q = VideoQuality(width: 1920, height: 1080, fps: 240)
+        case .timelapse: q = VideoQuality(width: 3840, height: 2160, fps: 30)
+        case .cinema: q = VideoQuality(width: 1920, height: 1080, fps: 24)
+        default: q = VideoQuality.from(settings.videoQuality)
+        }
+        let video = m.isVideo
+        let audio = video && settings.videoAudio && (m == .video || m == .cinema)
+        let stab = settings.videoStab && m != .timelapse
+        let follow = settings.videoFollow && (m == .video || m == .slowmo)
+        fx.cinema = m == .cinema
+        fx.blur = cinemaBlur
+        fx.setMask(nil)
+        fx.setLook(look, lut: lut)
+        if audio { AVCaptureDevice.requestAccess(for: .audio) { _ in } }
+        let target: AspectRatio = video ? .r9x16 : photoAspect
+        frameAspect = video ? 9.0 / 16.0 : 3.0 / 4.0
+        setAspect(target)
+        sessionQ.async {
+            guard let d = self.device else { return }
+            self.session.beginConfiguration()
+            var real = q
+            if video {
+                self.session.sessionPreset = .inputPriority
+                if let f = CameraModel.bestFormat(d, q) {
+                    let maxFPS = f.videoSupportedFrameRateRanges.map(\.maxFrameRate).max() ?? Double(q.fps)
+                    real.fps = Int(min(Double(q.fps), maxFPS).rounded())
+                    if (try? d.lockForConfiguration()) != nil {
+                        d.activeFormat = f
+                        let dur = CMTime(value: 1, timescale: CMTimeScale(real.fps))
+                        d.activeVideoMinFrameDuration = dur
+                        d.activeVideoMaxFrameDuration = dur
+                        d.unlockForConfiguration()
+                    }
+                }
+            } else if self.session.canSetSessionPreset(.photo) {
+                self.session.sessionPreset = .photo
+            }
+            // Ton nur für Video und Kino
+            if audio, self.audioInput == nil, let mic = AVCaptureDevice.default(for: .audio),
+               let ai = try? AVCaptureDeviceInput(device: mic), self.session.canAddInput(ai) {
+                self.session.addInput(ai)
+                self.audioInput = ai
+                if self.session.canAddOutput(self.audioOut) {
+                    self.session.addOutput(self.audioOut)
+                    self.audioOut.setSampleBufferDelegate(self, queue: self.videoQ)
+                }
+            } else if !audio, let ai = self.audioInput {
+                self.session.removeInput(ai)
+                self.session.removeOutput(self.audioOut)
+                self.audioInput = nil
+            }
+            if let c = self.videoOut.connection(with: .video), c.isVideoStabilizationSupported {
+                c.preferredVideoStabilizationMode = video && stab ? .cinematicExtendedEnhanced : .off
+            }
+            self.orientConnections()
+            self.session.commitConfiguration()
+            self.unlockMaxDimensions()
+            let fps = Double(real.fps)
+            self.videoQ.async {
+                self.videoActive = video
+                self.followActive = follow
+                self.recordFPS = fps
+            }
+            DispatchQueue.main.async {
+                self.activeQuality = real
+                self.updateStorage()
+            }
+        }
+    }
+
+    static func bestFormat(_ d: AVCaptureDevice, _ q: VideoQuality) -> AVCaptureDevice.Format? {
+        let sized = d.formats.filter { f in
+            let dim = CMVideoFormatDescriptionGetDimensions(f.formatDescription)
+            return Int(dim.width) == q.width && Int(dim.height) == q.height
+        }
+        func maxFPS(_ f: AVCaptureDevice.Format) -> Double { f.videoSupportedFrameRateRanges.map(\.maxFrameRate).max() ?? 0 }
+        let full = sized.filter { CMFormatDescriptionGetMediaSubType($0.formatDescription) == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange }
+        let pool = full.isEmpty ? sized : full
+        // gewünschte Bildrate oder die höchste, die es gibt
+        if let exact = pool.last(where: { maxFPS($0) >= Double(q.fps) - 0.5 }) { return exact }
+        return pool.max { maxFPS($0) < maxFPS($1) }
+    }
+
+    func updateStorage() {
+        let url = URL(fileURLWithPath: NSHomeDirectory())
+        guard let free = try? url.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]).volumeAvailableCapacityForImportantUsage else { return }
+        let bytesPerMinute = Double(activeQuality.bitrate) / 8 * 60
+        storageMinutes = Int(Double(free) / max(1, bytesPerMinute))
+    }
+
+    func startRecording() {
+        let q = activeQuality, m = mode
+        let audio = audioInput != nil
+        let rec = VideoRecorder(quality: q, timeScale: m == .slowmo ? Double(q.fps) / 30 : 1,
+                                keepEvery: m == .timelapse ? max(2, settings.timelapseEvery) : 1, audio: audio)
+        fx.setLook(look, lut: lut)
+        fx.blur = cinemaBlur
+        clearFrame()
+        videoTip = nil
+        videoQ.async {
+            rec.audioHint = self.audioHint
+            self.fx.resetFollow()
+            self.recorder = rec
+        }
+        analysisQ.async { self.isRecordingFlag = true }
+        videoRecording = true
+        videoTime = 0
+        recordStart = Date()
+        if settings.haptics { UIImpactFeedbackGenerator(style: .medium).impactOccurred() }
+        recordTimer?.invalidate()
+        recordTimer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
+            guard let self else { return }
+            self.videoTime = Date().timeIntervalSince(self.recordStart)
+        }
+    }
+
+    func stopRecording() {
+        guard videoRecording else { return }
+        videoRecording = false
+        recordTimer?.invalidate()
+        recordTimer = nil
+        videoTip = nil
+        analysisQ.async { self.isRecordingFlag = false }
+        if settings.haptics { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
+        let m = mode
+        videoQ.async {
+            guard let rec = self.recorder else { return }
+            self.recorder = nil
+            let dur = rec.duration
+            rec.finish { url in
+                DispatchQueue.main.async {
+                    guard let url else { self.showToast("Clip konnte nicht gespeichert werden"); return }
+                    let item = self.library.addVideo(url, mode: m.rawValue, duration: dur)
+                    self.lastClip = item
+                    self.showToast("Clip in der Bibliothek  ·  " + VideoScreen.time(dur))
+                    self.updateStorage()
+                }
+            }
+        }
+    }
+
+    /// Kino-Modus: Fokus auf das angetippte Motiv ziehen
+    func setCinemaFocus(_ p: CGPoint?) {
+        analysisQ.async {
+            self.cinemaFocus = p
+            self.lastCinema = 0
+        }
+    }
+
+    func setCinemaBlur(_ v: Double) {
+        cinemaBlur = v
+        fx.blur = v
+    }
+
+    func setFollow(_ on: Bool) {
+        settings.videoFollow = on
+        let active = on && (mode == .video || mode == .slowmo)
+        videoQ.async { self.followActive = active; self.fx.resetFollow() }
+    }
+
+    /// Läuft auf analysisQ: Motiv für Mitziehen, Kino-Maske, Live-Tipps
+    func videoAnalyze(_ full: CIImage, now: Double, subject: CGRect?, exposure: ExposureAdvice) {
+        let m = DispatchQueue.main.sync { self.mode }
+        guard m.isVideo else { return }
+        fx.setSubject(subject)
+        if m == .cinema, now - lastCinema > 0.15 {
+            lastCinema = now
+            fx.setMask(VideoFX.cinemaMask(full, focus: cinemaFocus))
+        }
+        guard isRecordingFlag, settings.videoTips else { return }
+        var tip: String?
+        if lastSpeed > 0.6 { tip = "Ruhiger halten" }
+        else if exposure.mean < 0.12 { tip = "Mehr Licht, das Bild rauscht" }
+        else if let s = subject {
+            if s.width * s.height < 0.015 { tip = "Näher ran" }
+            else if !settings.videoFollow && (s.midX < 0.12 || s.midX > 0.88) { tip = "Motiv läuft aus dem Bild" }
+        }
+        // Tipps stehen mindestens anderthalb Sekunden, sonst flackern sie
+        DispatchQueue.main.async {
+            if tip != self.videoTip, now - self.tipSince > 1.5 || self.videoTip == nil {
+                self.videoTip = tip
+                self.tipSince = now
+            }
+        }
+    }
 }

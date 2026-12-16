@@ -94,7 +94,16 @@ struct LibraryScreen: View {
                                     }
                                     .clipped()
                                     .overlay(alignment: .bottomLeading) {
-                                        if let sc = item.score, sc >= 0.4, !item.developing {
+                                        if item.isVideo {
+                                            Text(VideoScreen.time(item.duration ?? 0))
+                                                .font(.system(size: 10, weight: .semibold))
+                                                .monospacedDigit()
+                                                .foregroundStyle(Palette.ink)
+                                                .padding(.horizontal, 6)
+                                                .frame(height: 18)
+                                                .background(Color.black.opacity(0.5), in: Capsule())
+                                                .padding(6)
+                                        } else if let sc = item.score, sc >= 0.4, !item.developing {
                                             Text(Fmt.score(sc))
                                                 .font(.system(size: 10, weight: .semibold))
                                                 .monospacedDigit()
@@ -129,13 +138,17 @@ struct LibraryScreen: View {
         .task { await rateMissing() }
         .sheet(isPresented: $about) { AboutView() }
         .fullScreenCover(item: $open) { item in
-            EditorScreen(item: item) { open = nil }
+            if item.isVideo {
+                VideoScreen(item: item) { open = nil }
+            } else {
+                EditorScreen(item: item) { open = nil }
+            }
         }
     }
 
     /// Wertung für Abzeichen nachtragen, aus dem Vorschaubild
     private func rateMissing() async {
-        for item in store.items where item.score == nil && !item.developing {
+        for item in store.items where item.score == nil && !item.developing && !item.isVideo {
             guard let cg = store.thumbs[item.id]?.cgImage, let r = await Aesthetics.evaluate(cg) else { continue }
             var it = item
             it.score = r.score

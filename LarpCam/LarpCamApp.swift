@@ -36,6 +36,8 @@ enum Palette {
     static let line = Color.white.opacity(0.08)
     static let acc = Color(red: 1.0, green: 0.839, blue: 0.039)
     static let onAcc = Color.black
+    /// Nur für die laufende Videoaufnahme
+    static let rec = Color(red: 1.0, green: 0.27, blue: 0.23)
 }
 
 enum Fmt {

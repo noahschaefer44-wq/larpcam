@@ -223,3 +223,37 @@ final class LaMaProbe: XCTestCase {
         print("PROBE full center", PipelineTests.stats(r.cropped(to: CGRect(x: 520, y: 420, width: 40, height: 40))), "extent", r.extent)
     }
 }
+
+import AVFoundation
+
+final class VideoTests: XCTestCase {
+    func testRecorderWritesClipWithFXAndSlowmo() throws {
+        let fx = VideoFX()
+        fx.setLook(.warm, lut: nil)
+        fx.cinema = true
+        fx.setMask(CIImage(color: .white).cropped(to: CGRect(x: 100, y: 100, width: 200, height: 300))
+            .composited(over: CIImage(color: .black).cropped(to: CGRect(x: 0, y: 0, width: 540, height: 960))))
+        fx.follow = true
+        fx.setSubject(CGRect(x: 0.6, y: 0.3, width: 0.2, height: 0.2))
+        let base = CIImage(image: PipelineTests.sample(540, 960))!
+        for scale in [1.0, 4.0] {
+            let rec = VideoRecorder(quality: VideoQuality(width: 960, height: 540, fps: 30), timeScale: scale, audio: false)
+            for i in 0..<30 {
+                fx.stepFollow(fps: 30)
+                let img = fx.process(base, look: true, following: true)
+                XCTAssertEqual(img.extent.size, base.extent.size)
+                rec.append(img, at: CMTime(value: CMTimeValue(i), timescale: 30))
+                Thread.sleep(forTimeInterval: 0.01)
+            }
+            let done = expectation(description: "fertig")
+            var out: URL?
+            rec.finish { url in out = url; done.fulfill() }
+            wait(for: [done], timeout: 30)
+            let url = try XCTUnwrap(out, "Kein Clip geschrieben")
+            let asset = AVURLAsset(url: url)
+            let dur = asset.duration.seconds
+            print("VIDEO scale", scale, "Dauer", dur, "Größe", (try? Data(contentsOf: url).count) ?? 0)
+            XCTAssertGreaterThan(dur, 0.8 * scale)
+        }
+    }
+}

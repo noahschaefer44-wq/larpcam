@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 import CoreImage
 import UIKit
@@ -17,6 +18,10 @@ struct LibraryItem: Codable, Identifiable, Equatable {
     var developAt: Date?
 
     var developing: Bool { (developAt ?? .distantPast) > Date() }
+    /// Videoclip statt Foto
+    var video: Bool?
+    var duration: Double?
+    var isVideo: Bool { video == true }
 }
 
 /// Eigene Bibliothek: Original (HEIC oder ProRAW), Bearbeitung als JSON und Vorschaubild.
@@ -117,6 +122,33 @@ final class LibraryStore: ObservableObject {
         let url = item.raw && FileManager.default.fileExists(atPath: heic.path) ? heic : raw
         return CIImage(contentsOf: url)?.properties ?? [:]
     }
+
+    /// Fertigen Clip in die Bibliothek verschieben, Vorschaubild aus dem ersten Drittel
+    @discardableResult
+    func addVideo(_ url: URL, mode: String, duration: Double) -> LibraryItem {
+        var item = LibraryItem()
+        item.video = true
+        item.ext = url.pathExtension.isEmpty ? "mov" : url.pathExtension
+        item.mode = mode
+        item.duration = duration
+        item.analyzed = true
+        let d = dir(item.id)
+        try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+        try? FileManager.default.moveItem(at: url, to: videoURL(item))
+        save(item)
+        items.insert(item, at: 0)
+        let asset = AVURLAsset(url: videoURL(item))
+        let gen = AVAssetImageGenerator(asset: asset)
+        gen.appliesPreferredTrackTransform = true
+        gen.maximumSize = CGSize(width: 600, height: 600)
+        gen.generateCGImageAsynchronously(for: CMTime(seconds: min(1, duration / 3), preferredTimescale: 600)) { cg, _, _ in
+            guard let cg else { return }
+            DispatchQueue.main.async { self.setThumb(item.id, UIImage(cgImage: cg)) }
+        }
+        return item
+    }
+
+    func videoURL(_ item: LibraryItem) -> URL { dir(item.id).appendingPathComponent("clip." + item.ext) }
 
     private func updateThumb(_ item: LibraryItem, image: CIImage) {
         let p = item.params

@@ -68,6 +68,13 @@ final class AppSettings: ObservableObject {
     @Published var shutterSound: String { didSet { d.set(shutterSound, forKey: "shutterSound") } }
     @Published var disposableDay: String { didSet { d.set(disposableDay, forKey: "disposableDay") } }
     @Published var voice: Bool { didSet { d.set(voice, forKey: "voice") } }
+    @Published var videoQuality: String { didSet { d.set(videoQuality, forKey: "videoQuality") } }
+    @Published var videoHUD: String { didSet { d.set(videoHUD, forKey: "videoHUD") } }
+    @Published var videoStab: Bool { didSet { d.set(videoStab, forKey: "videoStab") } }
+    @Published var videoAudio: Bool { didSet { d.set(videoAudio, forKey: "videoAudio") } }
+    @Published var videoFollow: Bool { didSet { d.set(videoFollow, forKey: "videoFollow") } }
+    @Published var videoTips: Bool { didSet { d.set(videoTips, forKey: "videoTips") } }
+    @Published var timelapseEvery: Int { didSet { d.set(timelapseEvery, forKey: "timelapseEvery") } }
     @Published var rgbHistogram: Bool { didSet { d.set(rgbHistogram, forKey: "rgbHistogram") } }
     @Published var scannedRecipe: String { didSet { d.set(scannedRecipe, forKey: "scannedRecipe") } }
     @Published var challengeDone: String { didSet { d.set(challengeDone, forKey: "challengeDone") } }
@@ -81,7 +88,8 @@ final class AppSettings: ObservableObject {
                               "zebraLevel": 0.95, "falseColor": false, "grid": "Aus", "gps": false, "artist": "",
                               "filePattern": "LarpCam_{datum}_{nr}", "brightnessBoost": false, "dimUI": false, "lensLock": false,
                               "shutterSound": "System", "disposableDay": "", "disposableUsed": 0,
-                              "voice": false, "rgbHistogram": true, "scannedRecipe": "", "challengeDone": ""])
+                              "voice": false, "rgbHistogram": true, "videoQuality": "2160p60", "videoHUD": "Standard",
+                              "videoStab": true, "videoAudio": true, "videoFollow": true, "videoTips": true, "timelapseEvery": 15, "scannedRecipe": "", "challengeDone": ""])
         onboarded = d.bool(forKey: "onboarded")
         aiMode = AIMode(rawValue: d.string(forKey: "aiMode") ?? "") ?? .ensemble
         autoScan = d.bool(forKey: "autoScan")
@@ -112,6 +120,13 @@ final class AppSettings: ObservableObject {
         disposableDay = d.string(forKey: "disposableDay") ?? ""
         disposableUsed = d.integer(forKey: "disposableUsed")
         voice = d.bool(forKey: "voice")
+        videoQuality = d.string(forKey: "videoQuality") ?? "2160p60"
+        videoHUD = d.string(forKey: "videoHUD") ?? "Standard"
+        videoStab = d.bool(forKey: "videoStab")
+        videoAudio = d.bool(forKey: "videoAudio")
+        videoFollow = d.bool(forKey: "videoFollow")
+        videoTips = d.bool(forKey: "videoTips")
+        timelapseEvery = d.integer(forKey: "timelapseEvery")
         rgbHistogram = d.bool(forKey: "rgbHistogram")
         scannedRecipe = d.string(forKey: "scannedRecipe") ?? ""
         challengeDone = d.string(forKey: "challengeDone") ?? ""
@@ -213,6 +228,21 @@ struct SettingsScreen: View {
                     Text("Platzhalter im Dateinamen: {datum}, {zeit}, {nr}, {modus}. Der Name gilt beim Sichern in Fotos.")
                 }
 
+                Section {
+                    Picker("Qualität", selection: $s.videoQuality) {
+                        ForEach(VideoQuality.all) { Text($0.label).tag($0.id) }
+                    }
+                    Picker("Anzeige beim Filmen", selection: $s.videoHUD) {
+                        ForEach(HUDLevel.all, id: \.self) { Text($0).tag($0) }
+                    }
+                    Toggle("Stabilisierung", isOn: $s.videoStab)
+                    Toggle("Ton aufnehmen", isOn: $s.videoAudio)
+                    Toggle("Motiv digital mitziehen", isOn: $s.videoFollow)
+                    Toggle("Live-Tipps beim Filmen", isOn: $s.videoTips)
+                } header: { Text("Video") } footer: {
+                    Text("Zeitlupe nimmt mit bis zu 240 Bildern pro Sekunde in HD auf, Zeitraffer in 4K. Kino filmt in HD mit 24 Bildern und macht den Hintergrund unscharf. Mitziehen schneidet etwa ein Fünftel vom Rand ab, damit das Motiv im Bild bleibt.")
+                }
+
                 ModelSection()
 
                 Section("Display und Akku") {
@@ -280,11 +310,12 @@ struct OnboardingView: View {
                 welcome.tag(0)
                 ai.tag(1)
                 guidance.tag(2)
+                hud.tag(3)
             }
             .tabViewStyle(.page(indexDisplayMode: .never))
 
             HStack(spacing: 8) {
-                ForEach(0..<3, id: \.self) { i in
+                ForEach(0..<4, id: \.self) { i in
                     Capsule()
                         .fill(i == page ? Palette.acc : Palette.s2)
                         .frame(width: i == page ? 20 : 8, height: 8)
@@ -294,9 +325,9 @@ struct OnboardingView: View {
             .padding(.bottom, 20)
 
             Button {
-                if page < 2 { withAnimation(.easeOut(duration: 0.25)) { page += 1 } } else { s.onboarded = true }
+                if page < 3 { withAnimation(.easeOut(duration: 0.25)) { page += 1 } } else { s.onboarded = true }
             } label: {
-                Text(page < 2 ? "Weiter" : "Los geht’s")
+                Text(page < 3 ? "Weiter" : "Los geht’s")
                     .font(.system(size: 17, weight: .semibold))
                     .foregroundStyle(Palette.onAcc)
                     .frame(maxWidth: .infinity, minHeight: 52)
@@ -308,6 +339,30 @@ struct OnboardingView: View {
         }
         .background(Palette.bg.ignoresSafeArea())
         .preferredColorScheme(.dark)
+    }
+
+    private var hud: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text("Wie viel beim Filmen?")
+                .font(.system(size: 28, weight: .semibold))
+                .foregroundStyle(Palette.ink)
+                .padding(.top, 48)
+            Text("Was im Sucher steht, während du filmst. Änderbar in den Einstellungen unter Video.")
+                .font(.system(size: 15))
+                .foregroundStyle(Palette.sec)
+            ForEach(HUDLevel.all, id: \.self) { h in
+                Button { s.videoHUD = h } label: {
+                    OptionRow(title: h, detail: HUDLevel.detail(h), on: s.videoHUD == h)
+                        .padding(16)
+                        .background(Palette.s1, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .stroke(s.videoHUD == h ? Palette.acc : Palette.line, lineWidth: 1))
+                }
+                .buttonStyle(PressStyle())
+            }
+            Spacer()
+        }
+        .padding(.horizontal, 24)
     }
 
     private var welcome: some View {
@@ -430,6 +485,17 @@ struct ModelSection: View {
             }
             Spacer()
             Text(on ? "Bereit" : "Fehlt").foregroundStyle(on ? Palette.acc : Palette.mut)
+        }
+    }
+}
+
+enum HUDLevel {
+    static let all = ["Minimal", "Standard", "Profi"]
+    static func detail(_ h: String) -> String {
+        switch h {
+        case "Minimal": return "Nur Aufnahmezeit"
+        case "Profi": return "Dazu Histogramm, ISO, Zeit, Pegel, Zebra"
+        default: return "Zeit, Format, Ton-Pegel, Restzeit, Tipps"
         }
     }
 }

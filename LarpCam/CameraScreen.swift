@@ -16,6 +16,7 @@ struct CameraScreen: View {
     @State private var showScanner = false
     @StateObject private var voice = VoiceTrigger()
     @State private var savedBrightness: CGFloat?
+    @State private var openTool: String?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -39,13 +40,15 @@ struct CameraScreen: View {
                     EmptyView()
                 } else if showControls {
                     controlsPanel
-                } else if cam.mode == .pose {
-                    posePicker
                 } else {
-                    ModePanel(cam: cam, scan: { showScanner = true })
+                    VStack(spacing: 12) {
+                        if cam.mode == .pose && openTool == nil { posePicker }
+                        ToolDock(tools: tools, open: $openTool)
+                    }
                 }
             }
             .transition(.opacity.combined(with: .move(edge: .bottom)))
+            .onChange(of: cam.mode) { _, _ in openTool = nil }
 
             modeSwitcher
                 .padding(.top, 12)
@@ -66,6 +69,11 @@ struct CameraScreen: View {
         .onChange(of: settings.voice) { _, _ in applyAmbient(true) }
         .onChange(of: settings.gps) { _, on in on ? LocationService.shared.start() : LocationService.shared.stop() }
         .onChange(of: showScanner) { _, open in open ? cam.pause() : cam.resume() }
+        .onChange(of: cam.look) { _, l in cam.fx.setLook(l, lut: cam.lut) }
+        .onChange(of: cam.lut) { _, id in cam.fx.setLook(cam.look, lut: id) }
+        .fullScreenCover(item: $cam.lastClipOpen) { item in
+            VideoScreen(item: item) { cam.lastClipOpen = nil }
+        }
         .sheet(isPresented: $showScanner) { TextScanSheet() }
         .onChange(of: cam.job?.id) { _, id in id == nil ? cam.resume() : cam.pause() }
         .onChange(of: showLibrary) { _, open in open ? cam.pause() : cam.resume() }
@@ -88,49 +96,162 @@ struct CameraScreen: View {
 
     private var topBar: some View {
         HStack(spacing: 8) {
-            GlassIcon(symbol: flashIcon, active: cam.flash != .off, size: 40) { cam.cycleFlash() }
-                .accessibilityLabel("Blitz")
+            if cam.mode.isVideo {
+                Color.clear.frame(width: 40, height: 40)
+            } else {
+                GlassIcon(symbol: flashIcon, active: cam.flash != .off, size: 40) { cam.cycleFlash() }
+                    .accessibilityLabel("Blitz")
+            }
             Spacer(minLength: 0)
-            HStack(spacing: 0) {
-                Button { cam.setAspect(cam.aspect.next) } label: {
-                    Text(cam.aspect.rawValue)
-                        .frame(width: 48, height: 36)
-                }
-                divider
-                Button { cam.cycleTimer() } label: {
-                    HStack(spacing: 2) {
-                        Image(systemName: "timer").font(.system(size: 14))
-                        if cam.timer > 0 { Text("\(cam.timer)").monospacedDigit() }
+            statusPill
+            Spacer(minLength: 0)
+            GlassIcon(symbol: "gearshape", size: 40) { showSettings = true }
+                .accessibilityLabel("Einstellungen")
+                .opacity(cam.videoRecording ? 0 : 1)
+        }
+    }
+
+    /// Ein Wert in der Mitte: Wertung beim Foto, Format und Zeit beim Video
+    @ViewBuilder
+    private var statusPill: some View {
+        HStack(spacing: 8) {
+            if cam.mode.isVideo {
+                if cam.videoRecording {
+                    Circle().fill(Palette.rec).frame(width: 8, height: 8)
+                    Text(VideoScreen.time(cam.videoTime))
+                        .monospacedDigit()
+                        .contentTransition(.numericText())
+                    if settings.videoHUD != "Minimal" {
+                        AudioBar(level: cam.audioLevel)
                     }
-                    .foregroundStyle(cam.timer > 0 ? Palette.acc : Palette.sec)
-                    .frame(width: 44, height: 36)
-                }
-                .accessibilityLabel("Selbstauslöser")
-                if cam.rawSupported {
-                    divider
-                    Button { cam.toggleRAW() } label: {
-                        Text("RAW")
-                            .foregroundStyle(cam.raw ? Palette.acc : Palette.sec)
-                            .frame(width: 48, height: 36)
+                } else {
+                    Text(cam.activeQuality.label)
+                        .monospacedDigit()
+                    if settings.videoHUD != "Minimal", let m = cam.storageMinutes {
+                        Text("\(m) min frei")
+                            .foregroundStyle(Palette.mut)
                     }
                 }
-                divider
+            } else {
                 Text(Fmt.score(cam.liveScore))
                     .monospacedDigit()
                     .contentTransition(.numericText())
                     .animation(.easeOut(duration: 0.25), value: cam.liveScore)
-                    .frame(width: 44, height: 36)
                     .accessibilityLabel("Bildwertung")
             }
-            .buttonStyle(PressStyle())
-            .font(.system(size: 14, weight: .medium))
-            .foregroundStyle(Palette.ink)
-            .padding(.horizontal, 4)
-            .glass(Capsule())
-            Spacer(minLength: 0)
-            GlassIcon(symbol: "gearshape", size: 40) { showSettings = true }
-                .accessibilityLabel("Einstellungen")
         }
+        .font(.system(size: 14, weight: .medium))
+        .foregroundStyle(Palette.ink)
+        .padding(.horizontal, 14)
+        .frame(height: 36)
+        .glass(Capsule(), tint: cam.videoRecording ? Palette.rec.opacity(0.25) : nil)
+        .animation(.easeOut(duration: 0.2), value: cam.videoRecording)
+    }
+
+    // MARK: Werkzeuge je Modus
+
+    private var tools: [Tool] {
+        var t: [Tool] = []
+        let m = cam.mode
+        let rec = cam.videoRecording
+        if m.isVideo {
+            if m == .video && !rec {
+                t.append(Tool(id: "Qualität", icon: "film", value: cam.activeQuality.label, kind: .choice(
+                    VideoQuality.all.map(\.label), cam.activeQuality.label, { l in
+                        if let q = VideoQuality.all.first(where: { $0.label == l }) {
+                            settings.videoQuality = q.id
+                            cam.switchCaptureMode(.video)
+                        }
+                    })))
+            }
+            if m == .cinema {
+                t.append(Tool(id: "Unschärfe", icon: "camera.aperture", value: fNumber(cam.cinemaBlur), active: true,
+                              kind: .slider(0...1, cam.cinemaBlur, { fNumber($0) }, { cam.setCinemaBlur($0) })))
+            }
+            if m == .timelapse && !rec {
+                let speeds = ["15×", "30×", "60×", "120×"]
+                t.append(Tool(id: "Tempo", icon: "speedometer", value: "\(settings.timelapseEvery)×", kind: .choice(
+                    speeds, "\(settings.timelapseEvery)×", { s in settings.timelapseEvery = Int(s.dropLast()) ?? 15 })))
+            }
+            if m == .video || m == .slowmo {
+                t.append(Tool(id: "Mitziehen", icon: "person.crop.rectangle", value: settings.videoFollow ? "An" : "Aus",
+                              active: settings.videoFollow, kind: .toggle({ cam.setFollow(!settings.videoFollow) })))
+            }
+            if m == .video && !rec {
+                t.append(Tool(id: "Ton", icon: settings.videoAudio ? "mic" : "mic.slash", value: settings.videoAudio ? "An" : "Aus",
+                              active: settings.videoAudio, kind: .toggle({
+                                  settings.videoAudio.toggle()
+                                  cam.switchCaptureMode(.video)
+                              })))
+                t.append(Tool(id: "Stabi", icon: "hand.raised", value: settings.videoStab ? "An" : "Aus",
+                              active: settings.videoStab, kind: .toggle({
+                                  settings.videoStab.toggle()
+                                  cam.switchCaptureMode(.video)
+                              })))
+            }
+        } else {
+            switch m {
+            case .auto:
+                t.append(Tool(id: "Scannen", icon: "viewfinder", active: cam.guide == .scanning, kind: .action({ cam.scan() })))
+            case .macro:
+                t.append(Tool(id: "Fokusreihe", icon: "square.stack.3d.down.right", value: cam.stackFocus ? "An" : "Aus",
+                              active: cam.stackFocus, kind: .toggle({ cam.stackFocus.toggle() })))
+                t.append(Tool(id: "Peaking", icon: "scope", value: settings.peaking ? "An" : "Aus",
+                              active: settings.peaking, kind: .toggle({ settings.peaking.toggle() })))
+            case .food:
+                t.append(Tool(id: "Winkel", icon: "angle", value: "\(Int(cam.foodTarget))°", kind: .choice(
+                    ["90°", "45°"], "\(Int(cam.foodTarget))°", { s in cam.foodTarget = s == "90°" ? 90 : 45 })))
+            case .pet:
+                t.append(Tool(id: "Lockruf", icon: "speaker.wave.2", kind: .choice(
+                    SoundKit.Call.allCases.map(\.rawValue), "", { s in
+                        if let c = SoundKit.Call(rawValue: s) { cam.petSound(c) }
+                    })))
+                t.append(Tool(id: "Serie", icon: "square.stack", value: settings.burst ? "An" : "Aus",
+                              active: settings.burst, kind: .toggle({ settings.burst.toggle() })))
+            case .longExposure:
+                t.append(Tool(id: "Art", icon: "sparkles.rectangle.stack", value: cam.trailsMax ? "Spuren" : "Wasser", kind: .choice(
+                    ["Lichtspuren", "Seidiges Wasser"], cam.trailsMax ? "Lichtspuren" : "Seidiges Wasser", { s in cam.trailsMax = s == "Lichtspuren" })))
+                t.append(Tool(id: "Dauer", icon: "clock", value: "\(Int(cam.exposureSeconds)) s", kind: .choice(
+                    ["2 s", "4 s", "8 s", "15 s"], "\(Int(cam.exposureSeconds)) s", { s in cam.exposureSeconds = Double(s.dropLast(2)) ?? 4 })))
+            case .double:
+                t.append(Tool(id: "Mischen", icon: "square.on.square", value: cam.blend.rawValue, kind: .choice(
+                    BlendMode.allCases.map(\.rawValue), cam.blend.rawValue, { s in if let b = BlendMode(rawValue: s) { cam.blend = b } })))
+                if cam.doubleFirst != nil {
+                    t.append(Tool(id: "Neu", icon: "arrow.counterclockwise", kind: .action({ cam.setMode(.auto); cam.setMode(.double) })))
+                }
+            case .text:
+                t.append(Tool(id: "Scanner", icon: "text.viewfinder", active: true, kind: .action({ showScanner = true })))
+            default:
+                break
+            }
+            if m != .booth && m != .disposable && m != .text {
+                t.append(Tool(id: "Format", icon: "aspectratio", value: cam.aspect.rawValue, kind: .choice(
+                    AspectRatio.allCases.map(\.rawValue), cam.aspect.rawValue, { s in if let a = AspectRatio(rawValue: s) { cam.setAspect(a) } })))
+            }
+            if m != .booth && m != .text {
+                t.append(Tool(id: "Timer", icon: "timer", value: cam.timer > 0 ? "\(cam.timer) s" : "Aus", active: cam.timer > 0, kind: .choice(
+                    ["Aus", "3 s", "10 s"], cam.timer > 0 ? "\(cam.timer) s" : "Aus", { s in cam.timer = Int(s.dropLast(2)) ?? 0 })))
+            }
+            if cam.rawSupported && [.auto, .pose, .macro, .night].contains(m) {
+                t.append(Tool(id: "RAW", icon: "r.square", value: cam.raw ? "An" : "Aus", active: cam.raw, kind: .toggle({ cam.toggleRAW() })))
+            }
+        }
+        if m != .disposable && m != .text {
+            t.append(Tool(id: "Look", icon: "camera.filters", value: cam.lut != nil ? "LUT" : cam.look.rawValue,
+                          active: cam.look != .natural || cam.lut != nil, kind: .choice(
+                FilmLook.allCases.map(\.rawValue) + ["Film-LUTs"], cam.lut != nil ? "Film-LUTs" : cam.look.rawValue, { s in
+                    if s == "Film-LUTs" { showLUTs = true } else if let l = FilmLook(rawValue: s) { cam.lut = nil; cam.look = l }
+                })))
+            t.append(Tool(id: "Belichtung", icon: "plusminus.circle", value: Fmt.signed(Double(cam.bias)), active: abs(cam.bias) > 0.05,
+                          kind: .slider(-2...2, Double(cam.bias), { Fmt.signed($0) }, { cam.setBias(Float(($0 * 10).rounded() / 10)) })))
+            t.append(Tool(id: "Profi", icon: "slider.horizontal.3", active: cam.manual, kind: .action({ showControls = true })))
+        }
+        return t
+    }
+
+    private func fNumber(_ blur: Double) -> String {
+        let f = 8 - blur * 6.6
+        return "f/" + Fmt.one(f)
     }
 
     private var divider: some View {
@@ -302,26 +423,30 @@ struct CameraScreen: View {
                     .glass(Capsule())
                 }
                 Spacer()
-                ZStack {
-                    lensRow
-                    HStack {
-                        GlassIcon(symbol: "slider.horizontal.3", active: showControls || cam.manual) { showControls.toggle() }
-                            .accessibilityLabel("Manuelle Steuerung")
-                        Spacer()
-                        if cam.mode == .auto {
-                            Button { cam.scan() } label: {
-                                Image(systemName: "viewfinder")
-                                    .font(.system(size: 18, weight: .medium))
-                                    .foregroundStyle(cam.guide == .scanning ? Palette.acc : Palette.ink)
-                                    .frame(width: 44, height: 44)
-                                    .symbolEffect(.pulse, isActive: cam.guide == .scanning)
-                            }
-                            .buttonStyle(PressStyle())
-                            .glass(Circle())
-                            .accessibilityLabel("Scannen")
-                        }
-                    }
+                if cam.mode.isVideo, cam.videoRecording, settings.videoTips, let tip = cam.videoTip, settings.videoHUD != "Minimal" {
+                    Text(tip)
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(Palette.ink)
+                        .padding(.horizontal, 12)
+                        .frame(height: 28)
+                        .glass(Capsule())
+                        .transition(.opacity)
                 }
+                if cam.mode.isVideo, cam.videoRecording, settings.videoHUD == "Profi" {
+                    HStack(spacing: 12) {
+                        Text("ISO \(Int(cam.iso))")
+                        Text(Fmt.shutter(cam.shutter))
+                        RGBHistogram(channels: cam.rgbHist).frame(width: 72, height: 24)
+                    }
+                    .font(.system(size: 12, weight: .medium))
+                    .monospacedDigit()
+                    .foregroundStyle(Palette.sec)
+                    .padding(.horizontal, 12)
+                    .frame(height: 32)
+                    .glass(Capsule())
+                }
+                lensRow
+                    .opacity(cam.videoRecording && settings.videoHUD == "Minimal" ? 0 : 1)
             }
             .padding(12)
             .opacity(cam.denied || !hud ? 0 : 1)
@@ -335,6 +460,7 @@ struct CameraScreen: View {
         .gesture(SpatialTapGesture().onEnded { v in
             let p = CGPoint(x: v.location.x / size.width, y: v.location.y / size.height)
             cam.focusTap(at: p)
+            if cam.mode == .cinema { cam.setCinemaFocus(p) }
             withAnimation(.easeOut(duration: 0.15)) { focusPoint = p }
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
                 withAnimation(.easeOut(duration: 0.3)) { if focusPoint == p { focusPoint = nil } }
@@ -712,7 +838,9 @@ struct CameraScreen: View {
 
     private var bottomRow: some View {
         HStack {
-            Button { showLibrary = true } label: {
+            Button {
+                if let c = cam.lastClip, library.items.first?.id == c.id { cam.lastClipOpen = c } else { showLibrary = true }
+            } label: {
                 Group {
                     if let first = library.items.first(where: { !$0.developing }), let img = library.thumbs[first.id] {
                         Image(uiImage: img).resizable().scaledToFill()
@@ -745,7 +873,12 @@ struct CameraScreen: View {
                             .rotationEffect(.degrees(-90))
                             .padding(-8)
                     }
-                    if cam.recording != nil {
+                    if cam.mode.isVideo {
+                        // Aufnahme: roter Punkt wird zum Quadrat
+                        RoundedRectangle(cornerRadius: cam.videoRecording ? 6 : 31, style: .continuous)
+                            .fill(Palette.rec)
+                            .padding(cam.videoRecording ? 24 : 8)
+                    } else if cam.recording != nil {
                         RoundedRectangle(cornerRadius: 6)
                             .fill(Palette.acc)
                             .padding(24)
@@ -758,12 +891,15 @@ struct CameraScreen: View {
                 .frame(width: 78, height: 78)
                 .animation(.easeOut(duration: 0.2), value: cam.aligned)
                 .animation(.easeOut(duration: 0.12), value: cam.busyCapture)
+                .animation(.easeOut(duration: 0.2), value: cam.videoRecording)
             }
             .buttonStyle(PressStyle())
-            .accessibilityLabel("Auslösen")
+            .accessibilityLabel(cam.mode.isVideo ? (cam.videoRecording ? "Aufnahme stoppen" : "Aufnahme starten") : "Auslösen")
 
             GlassIcon(symbol: "arrow.triangle.2.circlepath", size: 48) { cam.switchCamera() }
                 .accessibilityLabel("Kamera wechseln")
+                .opacity(cam.videoRecording ? 0 : 1)
+                .disabled(cam.videoRecording)
                 .frame(maxWidth: .infinity, alignment: .trailing)
         }
     }
