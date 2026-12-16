@@ -271,6 +271,7 @@ final class CreativeTests: XCTestCase {
         }
         let done = expectation(description: "clip")
         var out: URL?
+        print("VIDEO makeClip ramp", ramp, "lastTime", rec.duration)
         rec.finish { out = $0; done.fulfill() }
         wait(for: [done], timeout: 30)
         return try XCTUnwrap(out)

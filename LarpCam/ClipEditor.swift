@@ -188,6 +188,8 @@ enum ClipEditor {
                 try? aTrack?.insertTimeRange(CMTimeRange(start: s, duration: len), of: a, at: .zero)
             }
         }
+        // leere Tonspur lässt den Export scheitern
+        if let a = aTrack, a.segments.isEmpty { comp.removeTrack(a) }
         let vc = AVMutableVideoComposition()
         vc.renderSize = render
         vc.frameDuration = CMTime(value: 1, timescale: 30)
@@ -199,6 +201,7 @@ enum ClipEditor {
             try await export.export(to: url, as: .mov)
             return url
         } catch {
+            print("VIDEO Exportfehler", error)
             return nil
         }
     }
