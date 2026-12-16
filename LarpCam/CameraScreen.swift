@@ -17,6 +17,8 @@ struct CameraScreen: View {
     @StateObject private var voice = VoiceTrigger()
     @State private var savedBrightness: CGFloat?
     @State private var openTool: String?
+    @State private var ideaPrompt = false
+    @State private var idea = ""
 
     var body: some View {
         VStack(spacing: 0) {
@@ -70,6 +72,19 @@ struct CameraScreen: View {
         .onChange(of: settings.gps) { _, on in on ? LocationService.shared.start() : LocationService.shared.stop() }
         .onChange(of: showScanner) { _, open in open ? cam.pause() : cam.resume() }
         .onChange(of: cam.look) { _, l in cam.fx.setLook(l, lut: cam.lut) }
+        .alert("Deine Szene", isPresented: $ideaPrompt) {
+            TextField("z. B. Kaffee holen als Agentenfilm", text: $idea)
+            Button("Planen") {
+                let i = idea
+                Task {
+                    let plan = await SceneLibrary.custom(i)
+                    await MainActor.run { cam.startScene(plan) }
+                }
+            }
+            Button("Abbrechen", role: .cancel) {}
+        } message: {
+            Text("LarpCam schreibt eine Shotliste dazu")
+        }
         .onChange(of: cam.lut) { _, id in cam.fx.setLook(cam.look, lut: id) }
         .fullScreenCover(item: $cam.lastClipOpen) { item in
             VideoScreen(item: item) { cam.lastClipOpen = nil }
@@ -178,6 +193,15 @@ struct CameraScreen: View {
                               active: settings.videoFollow, kind: .toggle({ cam.setFollow(!settings.videoFollow) })))
             }
             if m == .video && !rec {
+                t.append(Tool(id: "Szene", icon: "film.stack", value: cam.scenePlan == nil ? "Aus" : "Läuft", active: cam.scenePlan != nil, kind: .choice(
+                    SceneLibrary.genres + ["Eigene Idee"], cam.scenePlan?.genre ?? "", { g in
+                        openTool = nil
+                        if g == "Eigene Idee" { ideaPrompt = true } else { cam.startScene(SceneLibrary.plan(g)) }
+                    })))
+                t.append(Tool(id: "Ramp", icon: "gauge.with.dots.needle.33percent", value: settings.speedRamp ? "An" : "Aus",
+                              active: settings.speedRamp, kind: .toggle({ cam.setSpeedRamp(!settings.speedRamp) })))
+                t.append(Tool(id: "Dolly", icon: "arrow.up.left.and.arrow.down.right", value: cam.dollyOn ? "An" : "Aus",
+                              active: cam.dollyOn, kind: .toggle({ cam.setDolly(!cam.dollyOn) })))
                 t.append(Tool(id: "Ton", icon: settings.videoAudio ? "mic" : "mic.slash", value: settings.videoAudio ? "An" : "Aus",
                               active: settings.videoAudio, kind: .toggle({
                                   settings.videoAudio.toggle()
@@ -218,6 +242,13 @@ struct CameraScreen: View {
                     BlendMode.allCases.map(\.rawValue), cam.blend.rawValue, { s in if let b = BlendMode(rawValue: s) { cam.blend = b } })))
                 if cam.doubleFirst != nil {
                     t.append(Tool(id: "Neu", icon: "arrow.counterclockwise", kind: .action({ cam.setMode(.auto); cam.setMode(.double) })))
+                }
+            case .clone:
+                if cam.cloneCount >= 2 {
+                    t.append(Tool(id: "Fertig", icon: "checkmark", active: true, kind: .action({ cam.finishClone() })))
+                }
+                if cam.cloneCount > 0 {
+                    t.append(Tool(id: "Neu", icon: "arrow.counterclockwise", kind: .action({ cam.cancelClone() })))
                 }
             case .text:
                 t.append(Tool(id: "Scanner", icon: "text.viewfinder", active: true, kind: .action({ showScanner = true })))
@@ -389,10 +420,16 @@ struct CameraScreen: View {
             }
 
             VStack(spacing: 8) {
+                if let plan = cam.scenePlan, plan.shots.indices.contains(cam.sceneIndex) {
+                    SceneCard(plan: plan, index: cam.sceneIndex, hint: cam.sceneHint,
+                              progress: cam.videoRecording ? min(1, cam.videoTime / plan.shots[cam.sceneIndex].seconds) : nil,
+                              skip: { cam.skipShot() }, cancel: { cam.cancelScene() })
+                } else {
                 HStack(alignment: .top) {
                     Spacer()
                     coachPill
                     Spacer()
+                }
                 }
                 if let t = cam.toast {
                     Text(t)
@@ -507,6 +544,8 @@ struct CameraScreen: View {
             return .text(left > 0 ? "\(left) Bilder übrig. Kein Zurück" : "Film voll. Morgen ab 8 Uhr")
         case .text:
             return .text("Text, Links und Codes erkennen")
+        case .clone:
+            return .text(cam.cloneCount == 0 ? "Du an Position 1" : "Kopie \(cam.cloneCount + 1): neue Position")
         default:
             break
         }
@@ -896,10 +935,24 @@ struct CameraScreen: View {
             .buttonStyle(PressStyle())
             .accessibilityLabel(cam.mode.isVideo ? (cam.videoRecording ? "Aufnahme stoppen" : "Aufnahme starten") : "Auslösen")
 
-            GlassIcon(symbol: "arrow.triangle.2.circlepath", size: 48) { cam.switchCamera() }
-                .accessibilityLabel("Kamera wechseln")
-                .opacity(cam.videoRecording ? 0 : 1)
-                .disabled(cam.videoRecording)
+            Group {
+                if cam.videoRecording && settings.speedRamp && cam.mode == .video {
+                    Text("Slow")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(cam.rampSlow ? Palette.onAcc : Palette.ink)
+                        .frame(width: 64, height: 64)
+                        .glass(Circle(), tint: cam.rampSlow ? Palette.acc : nil)
+                        .gesture(DragGesture(minimumDistance: 0)
+                            .onChanged { _ in cam.setRampSlow(true) }
+                            .onEnded { _ in cam.setRampSlow(false) })
+                        .accessibilityLabel("Gedrückt halten für Zeitlupe")
+                } else {
+                    GlassIcon(symbol: "arrow.triangle.2.circlepath", size: 48) { cam.switchCamera() }
+                        .accessibilityLabel("Kamera wechseln")
+                        .opacity(cam.videoRecording ? 0 : 1)
+                        .disabled(cam.videoRecording)
+                }
+            }
                 .frame(maxWidth: .infinity, alignment: .trailing)
         }
     }

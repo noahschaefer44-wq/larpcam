@@ -257,3 +257,87 @@ final class VideoTests: XCTestCase {
         }
     }
 }
+
+final class CreativeTests: XCTestCase {
+    /// Kleiner Testclip aus dem Testbild, leicht wandernd
+    func makeClip(seconds: Int, ramp: Bool = false) throws -> URL {
+        let base = CIImage(image: PipelineTests.sample(540, 960))!
+        let rec = VideoRecorder(quality: VideoQuality(width: 960, height: 540, fps: 30), audio: false, ramp: ramp)
+        for i in 0..<(seconds * 30) {
+            if ramp { rec.slow = i > 15 && i < 30 }
+            let img = base.transformed(by: CGAffineTransform(translationX: CGFloat(i % 20), y: 0)).cropped(to: base.extent)
+            rec.append(img, at: CMTime(value: CMTimeValue(i), timescale: 30))
+            Thread.sleep(forTimeInterval: 0.005)
+        }
+        let done = expectation(description: "clip")
+        var out: URL?
+        rec.finish { out = $0; done.fulfill() }
+        wait(for: [done], timeout: 30)
+        return try XCTUnwrap(out)
+    }
+
+    func testSpeedRampMakesClipLonger() throws {
+        let u = try makeClip(seconds: 2, ramp: true)
+        let d = AVURLAsset(url: u).duration.seconds
+        print("VIDEO ramp Dauer", d)
+        XCTAssertGreaterThan(d, 2.5)
+    }
+
+    func testAutoEditAndConcat() async throws {
+        let a = try makeClip(seconds: 3), b = try makeClip(seconds: 3)
+        let out = await ClipEditor.autoEdit([a, b], music: nil, tempo: .medium, length: 4) { _ in }
+        let url = try XCTUnwrap(out, "Auto-Edit liefert nichts")
+        let asset = AVURLAsset(url: url)
+        let d = try await asset.load(.duration).seconds
+        let size = try await asset.loadTracks(withMediaType: .video).first?.load(.naturalSize)
+        print("VIDEO autoedit Dauer", d, "Größe", size as Any)
+        XCTAssertGreaterThan(d, 1)
+        XCTAssertEqual(size?.width ?? 0, 1080, accuracy: 2)
+        let c = await ClipEditor.concat([a, b])
+        let cd = try await AVURLAsset(url: try XCTUnwrap(c)).load(.duration).seconds
+        print("VIDEO concat Dauer", cd)
+        XCTAssertEqual(cd, 6, accuracy: 0.5)
+    }
+
+    func testBeatDetection() async throws {
+        // Klick-Spur mit 120 BPM
+        let rate = 44_100.0
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("beat.caf")
+        try? FileManager.default.removeItem(at: url)
+        let fmt = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 1)!
+        let file = try AVAudioFile(forWriting: url, settings: fmt.settings)
+        let frames = AVAudioFrameCount(rate * 12)
+        let buf = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: frames)!
+        buf.frameLength = frames
+        let p = buf.floatChannelData![0]
+        for i in 0..<Int(frames) {
+            let t = Double(i) / rate
+            let phase = (t - 0.1).truncatingRemainder(dividingBy: 0.5)
+            p[i] = t >= 0.1 && phase < 0.03 ? Float(sin(t * 2 * .pi * 1000) * exp(-phase * 80)) : 0
+        }
+        try file.write(from: buf)
+        let b = try await XCTUnwrapAsync(await ClipEditor.beats(url))
+        print("VIDEO beat", b)
+        XCTAssertEqual(b.period, 0.5, accuracy: 0.03)
+    }
+
+    func XCTUnwrapAsync<T>(_ v: T?) async throws -> T { try XCTUnwrap(v) }
+
+    func testClones() throws {
+        let a = CIImage(image: PipelineTests.sample())!
+        let out = try XCTUnwrap(Merge.clones([a, a]))
+        XCTAssertEqual(out.extent, a.extent)
+        print("VIDEO clones", PipelineTests.stats(out))
+    }
+
+    func testScenePlans() {
+        for g in SceneLibrary.genres {
+            let p = SceneLibrary.plan(g)
+            XCTAssertGreaterThanOrEqual(p.shots.count, 4)
+        }
+        let shot = SceneLibrary.plan("Thriller").shots[1]
+        XCTAssertNil(CameraModel.framingHint(shot, subject: nil, pitch: 0))
+        let close = SceneShot(title: "x", framing: .close, angle: .eye, seconds: 2, note: "")
+        XCTAssertEqual(CameraModel.framingHint(close, subject: CGRect(x: 0.4, y: 0.4, width: 0.1, height: 0.1), pitch: 0), "Näher ran")
+    }
+}

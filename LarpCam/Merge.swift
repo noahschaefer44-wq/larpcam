@@ -103,6 +103,40 @@ enum Merge {
         return (0.299 * Float(px[0]) + 0.587 * Float(px[1]) + 0.114 * Float(px[2])) / 255
     }
 
+    /// Doppelgänger: Personen aus allen Aufnahmen auf den Hintergrund der letzten setzen
+    static func clones(_ shots: [CIImage]) -> CIImage? {
+        guard let base = shots.last else { return nil }
+        var out = base
+        let e = base.extent
+        for raw in shots.dropLast() {
+            let img = align(raw, to: base)
+            guard let mask = personMask(img) else { continue }
+            let soft = mask.clampedToExtent().applyingGaussianBlur(sigma: Double(min(e.width, e.height)) * 0.003).cropped(to: e)
+            out = img.applyingFilter("CIBlendWithMask", parameters: [kCIInputBackgroundImageKey: out, kCIInputMaskImageKey: soft]).cropped(to: e)
+        }
+        return out
+    }
+
+    /// Personen-Maske in Bildgröße, genaue Stufe
+    static func personMask(_ img: CIImage) -> CIImage? {
+        let e = img.extent
+        let small = downscaledForVision(img)
+        let req = VNGeneratePersonSegmentationRequest()
+        req.qualityLevel = .accurate
+        try? VNImageRequestHandler(ciImage: small, options: [:]).perform([req])
+        guard let pb = req.results?.first?.pixelBuffer else { return nil }
+        let m = CIImage(cvPixelBuffer: pb)
+        let me = m.extent
+        return m.transformed(by: CGAffineTransform(scaleX: e.width / me.width, y: e.height / me.height))
+            .transformed(by: CGAffineTransform(translationX: e.minX, y: e.minY)).cropped(to: e)
+    }
+
+    private static func downscaledForVision(_ img: CIImage) -> CIImage {
+        let e = img.extent
+        let k = min(1, 2048 / max(e.width, e.height))
+        return img.transformed(by: CGAffineTransform(translationX: -e.minX, y: -e.minY)).transformed(by: CGAffineTransform(scaleX: k, y: k))
+    }
+
     /// Mehrfachbelichtung zweier Aufnahmen
     static func double(_ a: CIImage, _ b: CIImage, mode: BlendMode) -> CIImage {
         let bb = b.transformed(by: CGAffineTransform(scaleX: a.extent.width / b.extent.width, y: a.extent.height / b.extent.height))

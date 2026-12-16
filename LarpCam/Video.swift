@@ -173,7 +173,16 @@ final class VideoRecorder {
     var audioHint: CMFormatDescription?
     private let ctx = CIContext(options: [.cacheIntermediates: false])
 
-    init(quality: VideoQuality, timeScale: Double = 1, keepEvery: Int = 1, audio: Bool) {
+    // Speed-Ramp: Zeitlupe nur, solange `slow` an ist, weich ein- und ausgeblendet
+    let ramp: Bool
+    var slow = false
+    var slowFactor = 4.0
+    private var rampScale = 1.0
+    private var lastIn: CMTime?
+    private var outSeconds = 0.0
+
+    init(quality: VideoQuality, timeScale: Double = 1, keepEvery: Int = 1, audio: Bool, ramp: Bool = false) {
+        self.ramp = ramp
         self.quality = quality
         self.timeScale = timeScale
         self.keepEvery = max(1, keepEvery)
@@ -229,7 +238,16 @@ final class VideoRecorder {
         guard let pb else { return }
         ctx.render(img, to: pb, bounds: CGRect(origin: .zero, size: img.extent.size), colorSpace: CGColorSpace(name: CGColorSpace.sRGB))
         let out: CMTime
-        if keepEvery > 1 {
+        if ramp {
+            if let li = lastIn {
+                let dt = max(0, (t - li).seconds)
+                let target = slow ? slowFactor : 1
+                rampScale += (target - rampScale) * min(1, dt / 0.25)
+                outSeconds += dt * rampScale
+            }
+            lastIn = t
+            out = start + CMTime(seconds: outSeconds, preferredTimescale: 600_000)
+        } else if keepEvery > 1 {
             out = start + CMTime(value: CMTimeValue(written), timescale: 30)
         } else {
             out = start + CMTimeMultiplyByFloat64(t - start, multiplier: timeScale)

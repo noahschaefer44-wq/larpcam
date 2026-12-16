@@ -158,3 +158,62 @@ struct AudioBar: View {
         .accessibilityLabel("Ton-Pegel")
     }
 }
+
+/// Aktueller Shot im Szenen-Generator
+struct SceneCard: View {
+    let plan: ScenePlan
+    let index: Int
+    let hint: String?
+    let progress: Double?
+    let skip: () -> Void
+    let cancel: () -> Void
+
+    var body: some View {
+        let shot = plan.shots[index]
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Text("Shot \(index + 1) von \(plan.shots.count)")
+                    .foregroundStyle(Palette.acc)
+                Text("\(shot.framing.rawValue) · \(shot.angle.rawValue) · \(Int(shot.seconds)) s")
+                    .foregroundStyle(Palette.sec)
+                Spacer(minLength: 0)
+                if progress == nil {
+                    Button(action: skip) { Image(systemName: "forward.end") }
+                        .accessibilityLabel("Shot überspringen")
+                    Button(action: cancel) { Image(systemName: "xmark") }
+                        .accessibilityLabel("Szene abbrechen")
+                }
+            }
+            .font(.system(size: 12, weight: .medium))
+            .monospacedDigit()
+            Text(shot.title)
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(Palette.ink)
+            Text(shot.note)
+                .font(.system(size: 14))
+                .foregroundStyle(Palette.sec)
+                .fixedSize(horizontal: false, vertical: true)
+            if let progress {
+                GeometryReader { g in
+                    Capsule().fill(Palette.mut.opacity(0.3))
+                        .overlay(alignment: .leading) {
+                            Capsule().fill(Palette.rec).frame(width: g.size.width * progress)
+                        }
+                }
+                .frame(height: 4)
+            } else if let hint {
+                Text(hint)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(Palette.acc)
+            } else {
+                Text("Passt. Aufnahme starten")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(Palette.ink)
+            }
+        }
+        .foregroundStyle(Palette.ink)
+        .padding(16)
+        .frame(maxWidth: 360, alignment: .leading)
+        .glass(RoundedRectangle(cornerRadius: 20, style: .continuous))
+    }
+}

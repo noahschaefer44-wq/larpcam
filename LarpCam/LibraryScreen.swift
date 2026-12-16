@@ -1,4 +1,5 @@
 import SwiftUI
+import AVFoundation
 
 /// Eigene Bibliothek: jedes Foto mit seiner Bearbeitung, jederzeit neu bearbeitbar
 struct LibraryScreen: View {
@@ -6,6 +7,7 @@ struct LibraryScreen: View {
     @Environment(\.dismiss) private var dismiss
     @State private var open: LibraryItem?
     @State private var about = false
+    @State private var autoEdit = false
 
     private let columns = [GridItem(.flexible(), spacing: 2), GridItem(.flexible(), spacing: 2), GridItem(.flexible(), spacing: 2)]
 
@@ -17,12 +19,16 @@ struct LibraryScreen: View {
                     Text("Bibliothek")
                         .font(.system(size: 24, weight: .semibold))
                         .foregroundStyle(Palette.ink)
-                    Text(store.items.count == 1 ? "1 Foto" : "\(store.items.count) Fotos")
+                    Text(store.items.count == 1 ? "1 Aufnahme" : "\(store.items.count) Aufnahmen")
                         .font(.system(size: 13))
                         .monospacedDigit()
                         .foregroundStyle(Palette.mut)
                 }
                 Spacer()
+                if store.items.contains(where: \.isVideo) {
+                    GlassIcon(symbol: "scissors", size: 40) { autoEdit = true }
+                        .accessibilityLabel("Auto-Edit")
+                }
                 GlassIcon(symbol: "info", size: 40) { about = true }
                     .accessibilityLabel("Über LarpCam")
                 GlassIcon(symbol: "xmark", size: 40) { dismiss() }
@@ -136,6 +142,12 @@ struct LibraryScreen: View {
         }
         .background(Palette.bg.ignoresSafeArea())
         .task { await rateMissing() }
+        .sheet(isPresented: $autoEdit) {
+            AutoEditSheet { item in
+                autoEdit = false
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { open = item }
+            }
+        }
         .sheet(isPresented: $about) { AboutView() }
         .fullScreenCover(item: $open) { item in
             if item.isVideo {
@@ -225,5 +237,162 @@ struct ChallengeCard: View {
         }
         .padding(16)
         .background(Palette.s1, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+}
+
+/// Auto-Edit: Clips wählen, Tempo und Musik, LarpCam schneidet
+struct AutoEditSheet: View {
+    let done: (LibraryItem) -> Void
+    @ObservedObject private var store = LibraryStore.shared
+    @Environment(\.dismiss) private var dismiss
+    @State private var picked: Set<UUID> = []
+    @State private var tempo: ClipEditor.Tempo = .medium
+    @State private var length = 15.0
+    @State private var music: URL?
+    @State private var importing = false
+    @State private var progress: Double?
+    @State private var failed = false
+
+    private var clips: [LibraryItem] { store.items.filter(\.isVideo) }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    section("Clips") {
+                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 4), spacing: 4) {
+                            ForEach(clips) { c in
+                                Button { toggle(c.id) } label: {
+                                    ZStack(alignment: .topTrailing) {
+                                        Group {
+                                            if let t = store.thumbs[c.id] { Image(uiImage: t).resizable().scaledToFill() } else { Palette.s1 }
+                                        }
+                                        .frame(height: 112)
+                                        .clipped()
+                                        Circle()
+                                            .fill(picked.contains(c.id) ? Palette.acc : Color.black.opacity(0.4))
+                                            .overlay(Circle().stroke(Palette.ink, lineWidth: 1.5))
+                                            .frame(width: 20, height: 20)
+                                            .padding(6)
+                                    }
+                                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                }
+                                .buttonStyle(PressStyle())
+                            }
+                        }
+                    }
+                    section("Tempo") {
+                        Picker("Tempo", selection: $tempo) {
+                            ForEach(ClipEditor.Tempo.allCases) { Text($0.rawValue).tag($0) }
+                        }
+                        .pickerStyle(.segmented)
+                    }
+                    section("Länge") {
+                        Picker("Länge", selection: $length) {
+                            Text("15 s").tag(15.0)
+                            Text("30 s").tag(30.0)
+                            Text("60 s").tag(60.0)
+                        }
+                        .pickerStyle(.segmented)
+                    }
+                    section("Musik") {
+                        HStack {
+                            Text(music?.lastPathComponent ?? "Originalton der Clips")
+                                .foregroundStyle(music == nil ? Palette.sec : Palette.ink)
+                                .lineLimit(1)
+                            Spacer()
+                            if music != nil {
+                                Button("Entfernen") { music = nil }
+                            }
+                            Button("Song wählen") { importing = true }
+                        }
+                        .font(.system(size: 15))
+                        Text("Mit Song schneidet LarpCam auf den Takt. Der Song kommt aus deinen Dateien.")
+                            .font(.system(size: 13))
+                            .foregroundStyle(Palette.mut)
+                    }
+                    if failed {
+                        Text("Schneiden fehlgeschlagen. Andere Clips versuchen")
+                            .font(.system(size: 14))
+                            .foregroundStyle(Palette.sec)
+                    }
+                }
+                .padding(20)
+            }
+            .safeAreaInset(edge: .bottom) {
+                Button { run() } label: {
+                    Group {
+                        if let p = progress {
+                            Text("Schneidet  \(Int(p * 100)) %").monospacedDigit()
+                        } else {
+                            Text(picked.isEmpty ? "Clips wählen" : "Schneiden")
+                        }
+                    }
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(Palette.onAcc)
+                    .frame(maxWidth: .infinity, minHeight: 52)
+                }
+                .buttonStyle(PressStyle())
+                .glass(Capsule(), tint: Palette.acc)
+                .disabled(picked.isEmpty || progress != nil)
+                .opacity(picked.isEmpty ? 0.5 : 1)
+                .padding(.horizontal, 20)
+                .padding(.bottom, 8)
+            }
+            .background(Palette.bg)
+            .navigationTitle("Auto-Edit")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Schließen") { dismiss() } } }
+            .fileImporter(isPresented: $importing, allowedContentTypes: [.audio]) { r in
+                guard case .success(let url) = r else { return }
+                // in den eigenen Ordner kopieren, der Zugriff auf Dateien gilt nur kurz
+                let ok = url.startAccessingSecurityScopedResource()
+                defer { if ok { url.stopAccessingSecurityScopedResource() } }
+                let dst = FileManager.default.temporaryDirectory.appendingPathComponent(url.lastPathComponent)
+                try? FileManager.default.removeItem(at: dst)
+                if (try? FileManager.default.copyItem(at: url, to: dst)) != nil { music = dst }
+            }
+            .onAppear {
+                // Standard: die Clips der letzten 24 Stunden
+                let recent = clips.filter { $0.created > Date().addingTimeInterval(-86_400) }
+                picked = Set((recent.isEmpty ? Array(clips.prefix(6)) : recent).map(\.id))
+            }
+        }
+        .preferredColorScheme(.dark)
+    }
+
+    private func section<C: View>(_ title: String, @ViewBuilder _ c: () -> C) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title)
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(Palette.mut)
+            c()
+        }
+    }
+
+    private func toggle(_ id: UUID) {
+        if picked.contains(id) { picked.remove(id) } else { picked.insert(id) }
+    }
+
+    private func run() {
+        // älteste zuerst, so erzählt der Schnitt die Reihenfolge
+        let urls = clips.filter { picked.contains($0.id) }.sorted { $0.created < $1.created }.map { store.videoURL($0) }
+        failed = false
+        progress = 0
+        let m = music, t = tempo, l = length
+        Task {
+            let out = await ClipEditor.autoEdit(urls, music: m, tempo: t, length: l) { p in
+                Task { @MainActor in progress = p }
+            }
+            await MainActor.run {
+                progress = nil
+                guard let out else { failed = true; return }
+                let d = (try? AVURLAsset(url: out).duration.seconds) ?? 0
+                var item = store.addVideo(out, mode: "Auto-Edit", duration: d)
+                item.note = "Auto-Edit, \(urls.count) Clips"
+                store.save(item)
+                done(item)
+            }
+        }
     }
 }

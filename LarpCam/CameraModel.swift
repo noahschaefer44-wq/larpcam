@@ -8,13 +8,13 @@ final class CameraModel: NSObject, ObservableObject {
     enum Mode: String, CaseIterable, Identifiable {
         case timelapse = "Zeitraffer", slowmo = "Zeitlupe", cinema = "Kino", video = "Video",
              auto = "Foto", pose = "Rollen", macro = "Makro", food = "Essen", pet = "Tier", night = "Nacht",
-             longExposure = "Langzeit", booth = "Automat", double = "Doppel", disposable = "Einweg", text = "Text"
+             clone = "Klon", longExposure = "Langzeit", booth = "Automat", double = "Doppel", disposable = "Einweg", text = "Text"
         var id: String { rawValue }
         /// Modi mit Scan, Rahmen und Pfeil
         var guided: Bool { [.auto, .pose, .food, .pet, .video, .cinema].contains(self) }
         var isVideo: Bool { [.timelapse, .slowmo, .cinema, .video].contains(self) }
     }
-    enum CaptureKind { case normal, burst, stack, bracket, booth, double, disposable }
+    enum CaptureKind { case normal, burst, stack, bracket, booth, double, disposable, clone }
     enum Param: String, CaseIterable, Identifiable {
         case ev = "Belichtung", iso = "ISO", shutter = "Zeit", focus = "Fokus", wb = "Weiß", bracket = "Reihe", look = "Look"
         var id: String { rawValue }
@@ -94,6 +94,13 @@ final class CameraModel: NSObject, ObservableObject {
     @Published var cinemaBlur = 0.6
     @Published var lastClip: LibraryItem?
     @Published var lastClipOpen: LibraryItem?
+    @Published var cloneCount = 0
+    @Published var rampSlow = false
+    @Published var dollyOn = false
+    @Published var scenePlan: ScenePlan?
+    @Published var sceneIndex = 0
+    @Published var sceneBusy = false
+    @Published var sceneHint: String?
 
     // Hardware
     @Published var front = false
@@ -129,8 +136,14 @@ final class CameraModel: NSObject, ObservableObject {
     private var lastCinema = 0.0                  // analysisQ
     private var cinemaFocus: CGPoint?             // analysisQ
     private var tipSince = 0.0
+    private var lastPitch = 0.0
     private var lastSpeed = 0.0
     private var isRecordingFlag = false           // analysisQ
+    private var dollyRef: CGFloat?                // analysisQ
+    private var dollyFlag = false                 // analysisQ
+    private var lastSubjectY: (CGFloat, Double)?  // analysisQ
+    private var sceneClips: [URL] = []
+    private var sceneTimer: Timer?
     private let sessionQ = DispatchQueue(label: "larpcam.session", qos: .userInitiated)
     private let videoQ = DispatchQueue(label: "larpcam.video", qos: .userInteractive)
     private let analysisQ = DispatchQueue(label: "larpcam.analysis", qos: .utility)
@@ -185,6 +198,8 @@ final class CameraModel: NSObject, ObservableObject {
     private var bracketDatas: [Data] = []
     private var boothImages: [CGImage] = []
     private var doubleFirstCI: CIImage?
+    private var cloneShots: [CIImage] = []
+    private var cloneParams: EditParams?
     // Langzeit und Lichtspuren (nur auf trailQ)
     private let trailQ = DispatchQueue(label: "larpcam.trails", qos: .userInitiated)
     private var trailAccum: CIImage?
@@ -654,6 +669,7 @@ final class CameraModel: NSObject, ObservableObject {
         case .macro where stackFocus && !front: k = .stack
         case .booth: k = .booth
         case .double: k = .double
+        case .clone: k = .clone
         case .disposable: k = .disposable
         default: break
         }
@@ -771,7 +787,7 @@ final class CameraModel: NSObject, ObservableObject {
 
         // 3 Motiv für Pose und Belichtung, seltener
         let thermal = ProcessInfo.processInfo.thermalState
-        let every = thermal == .serious || thermal == .critical ? 1.0 : (currentPose != nil ? 0.15 : 0.4)
+        let every = thermal == .serious || thermal == .critical ? 1.0 : (currentPose != nil || dollyFlag || isRecordingFlag ? 0.15 : 0.4)
         if now - lastPoseScan > every {
             lastPoseScan = now
             scene = SceneAnalyzer.analyze(Composer.downscaled(visImage, maxSide: 480), pose: currentPose != nil)
@@ -1057,6 +1073,13 @@ extension CameraModel: AVCapturePhotoCaptureDelegate {
                     DispatchQueue.main.async { self.busyCapture = false }
                 }
                 return
+            case .clone:
+                if let img = Merge.image(original) {
+                    DispatchQueue.main.async { self.cloneShot(img, params: params) }
+                } else {
+                    DispatchQueue.main.async { self.busyCapture = false }
+                }
+                return
             case .double:
                 if let img = Merge.image(original) {
                     DispatchQueue.main.async { self.doubleShot(img, params: params) }
@@ -1209,6 +1232,8 @@ extension CameraModel {
         clearFrame()
         doubleFirst = nil
         doubleFirstCI = nil
+        cloneShots = []
+        cloneCount = 0
         boothLeft = 0
         if m != .pose { setPose(nil) } else if pose == nil { setPose(PoseLibrary.all.first) }
         tripod = false
@@ -1250,6 +1275,8 @@ extension CameraModel {
 
     func modeMotion(gravity g: CMAcceleration, speed: Double) {
         lastSpeed = speed
+        // Neigung: positiv = Kamera schaut nach oben
+        lastPitch = asin(max(-1, min(1, g.z))) * 180 / .pi
         // Wasserwaage rastet mit leichtem Klick ein
         let level = abs(roll) < 0.6 && !flat
         if level && !wasLevel && settings.haptics { UIImpactFeedbackGenerator(style: .light).impactOccurred(intensity: 0.6) }
@@ -1744,10 +1771,10 @@ extension CameraModel {
         case .slowmo: q = VideoQuality(width: 1920, height: 1080, fps: 240)
         case .timelapse: q = VideoQuality(width: 3840, height: 2160, fps: 30)
         case .cinema: q = VideoQuality(width: 1920, height: 1080, fps: 24)
-        default: q = VideoQuality.from(settings.videoQuality)
+        default: q = settings.speedRamp ? VideoQuality(width: 1920, height: 1080, fps: 120) : VideoQuality.from(settings.videoQuality)
         }
         let video = m.isVideo
-        let audio = video && settings.videoAudio && (m == .video || m == .cinema)
+        let audio = video && settings.videoAudio && (m == .cinema || (m == .video && !settings.speedRamp))
         let stab = settings.videoStab && m != .timelapse
         let follow = settings.videoFollow && (m == .video || m == .slowmo)
         fx.cinema = m == .cinema
@@ -1834,8 +1861,14 @@ extension CameraModel {
     func startRecording() {
         let q = activeQuality, m = mode
         let audio = audioInput != nil
+        let ramp = m == .video && settings.speedRamp
         let rec = VideoRecorder(quality: q, timeScale: m == .slowmo ? Double(q.fps) / 30 : 1,
-                                keepEvery: m == .timelapse ? max(2, settings.timelapseEvery) : 1, audio: audio)
+                                keepEvery: m == .timelapse ? max(2, settings.timelapseEvery) : 1, audio: audio && !ramp, ramp: ramp)
+        rec.slowFactor = max(2, Double(q.fps) / 30)
+        let dolly = dollyOn && m == .video
+        if dolly { showToast("Langsam rückwärts gehen, Motiv bleibt gleich groß", seconds: 3) }
+        analysisQ.async { self.dollyFlag = dolly; self.dollyRef = nil }
+        rampSlow = false
         fx.setLook(look, lut: lut)
         fx.blur = cinemaBlur
         clearFrame()
@@ -1851,9 +1884,11 @@ extension CameraModel {
         recordStart = Date()
         if settings.haptics { UIImpactFeedbackGenerator(style: .medium).impactOccurred() }
         recordTimer?.invalidate()
-        recordTimer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
+        let limit = scenePlan.flatMap { $0.shots.indices.contains(sceneIndex) ? $0.shots[sceneIndex].seconds : nil }
+        recordTimer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
             guard let self else { return }
             self.videoTime = Date().timeIntervalSince(self.recordStart)
+            if let limit, self.videoTime >= limit + 0.2 { self.stopRecording() }
         }
     }
 
@@ -1863,9 +1898,11 @@ extension CameraModel {
         recordTimer?.invalidate()
         recordTimer = nil
         videoTip = nil
-        analysisQ.async { self.isRecordingFlag = false }
+        analysisQ.async { self.isRecordingFlag = false; self.dollyFlag = false; self.dollyRef = nil }
+        rampSlow = false
         if settings.haptics { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
         let m = mode
+        let inScene = scenePlan != nil
         videoQ.async {
             guard let rec = self.recorder else { return }
             self.recorder = nil
@@ -1873,6 +1910,7 @@ extension CameraModel {
             rec.finish { url in
                 DispatchQueue.main.async {
                     guard let url else { self.showToast("Clip konnte nicht gespeichert werden"); return }
+                    if inScene { self.sceneShotDone(url); return }
                     let item = self.library.addVideo(url, mode: m.rawValue, duration: dur)
                     self.lastClip = item
                     self.showToast("Clip in der Bibliothek  ·  " + VideoScreen.time(dur))
@@ -1910,6 +1948,27 @@ extension CameraModel {
             lastCinema = now
             fx.setMask(VideoFX.cinemaMask(full, focus: cinemaFocus))
         }
+        if !isRecordingFlag {
+            let shot: SceneShot? = DispatchQueue.main.sync {
+                guard let p = self.scenePlan, p.shots.indices.contains(self.sceneIndex) else { return nil }
+                return p.shots[self.sceneIndex]
+            }
+            if let shot {
+                let hint = CameraModel.framingHint(shot, subject: subject, pitch: lastPitch)
+                DispatchQueue.main.async { if self.sceneHint != hint { self.sceneHint = hint } }
+            }
+        }
+        if isRecordingFlag, dollyFlag, let s = subject, s.height > 0.05 {
+            dollyStep(height: s.height)
+        }
+        // Speed-Ramp automatisch bei einem Sprung: Motiv schnell nach oben
+        if isRecordingFlag, settings.speedRamp, m == .video, let s = subject {
+            if let (y, t) = lastSubjectY, now - t > 0.05 {
+                let v = (y - s.midY) / CGFloat(now - t)
+                if v > 0.9 { DispatchQueue.main.async { self.pulseSlow() } }
+            }
+            lastSubjectY = (s.midY, now)
+        }
         guard isRecordingFlag, settings.videoTips else { return }
         var tip: String?
         if lastSpeed > 0.6 { tip = "Ruhiger halten" }
@@ -1925,5 +1984,174 @@ extension CameraModel {
                 self.tipSince = now
             }
         }
+    }
+}
+
+// MARK: - Doppelgänger
+
+extension CameraModel {
+    /// Jede Aufnahme kommt dazu, das letzte Ergebnis bleibt als Geist im Sucher
+    func cloneShot(_ img: CIImage, params: EditParams) {
+        busyCapture = false
+        cloneShots.append(img)
+        cloneParams = params
+        cloneCount = cloneShots.count
+        let small = Composer.downscaled(img, maxSide: 900)
+        doubleFirst = Composer.ctx.createCGImage(small, from: small.extent).map { UIImage(cgImage: $0) }
+        if cloneShots.count >= 4 { finishClone() } else {
+            showToast(cloneShots.count == 1 ? "Jetzt woanders hinstellen und nochmal" : "Noch eine Kopie oder Fertig")
+        }
+    }
+
+    func cancelClone() {
+        cloneShots = []
+        cloneCount = 0
+        doubleFirst = nil
+    }
+
+    func finishClone() {
+        let shots = cloneShots
+        guard shots.count >= 2, let params = cloneParams else { return }
+        cloneShots = []
+        cloneCount = 0
+        doubleFirst = nil
+        showToast("Klone werden zusammengesetzt", seconds: 3)
+        DispatchQueue.global(qos: .userInitiated).async {
+            guard let merged = Merge.clones(shots), let data = Merge.jpeg(merged) else {
+                DispatchQueue.main.async { self.showToast("Zusammensetzen fehlgeschlagen") }
+                return
+            }
+            DispatchQueue.main.async {
+                var item = self.library.add(original: data, raw: false, processed: nil, params: params, ext: "jpg")
+                item.note = "Doppelgänger, \(shots.count) Mal"
+                item.mode = Mode.clone.rawValue
+                self.library.save(item)
+                self.job = item
+            }
+        }
+    }
+}
+
+// MARK: - Speed-Ramp, Dolly-Zoom
+
+extension CameraModel {
+    func setRampSlow(_ on: Bool) {
+        guard rampSlow != on else { return }
+        rampSlow = on
+        if on && settings.haptics { UIImpactFeedbackGenerator(style: .soft).impactOccurred() }
+        videoQ.async { self.recorder?.slow = on }
+    }
+
+    /// Kurze Zeitlupe, z. B. beim Sprung
+    func pulseSlow() {
+        guard videoRecording, !rampSlow else { return }
+        setRampSlow(true)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { self.setRampSlow(false) }
+    }
+
+    func setSpeedRamp(_ on: Bool) {
+        settings.speedRamp = on
+        if on { dollyOn = false }
+        if mode == .video { switchCaptureMode(.video) }
+    }
+
+    func setDolly(_ on: Bool) {
+        dollyOn = on
+        if on, settings.speedRamp { setSpeedRamp(false) }
+        if on, settings.videoFollow { setFollow(false) }
+    }
+
+    /// analysisQ: Zoom so nachführen, dass das Motiv gleich groß bleibt
+    private func dollyStep(height h: CGFloat) {
+        guard let d = device else { return }
+        guard let ref = dollyRef else { dollyRef = h; return }
+        let cur = d.videoZoomFactor
+        let ratio = pow(ref / h, 0.6)
+        let target = min(max(cur * ratio, d.minAvailableVideoZoomFactor), min(d.maxAvailableVideoZoomFactor, 15))
+        guard abs(target - cur) / cur > 0.01 else { return }
+        sessionQ.async {
+            guard (try? d.lockForConfiguration()) != nil else { return }
+            d.ramp(toVideoZoomFactor: target, withRate: 6)
+            d.unlockForConfiguration()
+            DispatchQueue.main.async { self.zoom = target / self.baseZoom }
+        }
+    }
+}
+
+// MARK: - Szenen-Generator
+
+extension CameraModel {
+    func startScene(_ plan: ScenePlan) {
+        if !mode.isVideo || mode == .timelapse || mode == .slowmo { setMode(.video) }
+        sceneClips = []
+        sceneIndex = 0
+        scenePlan = plan
+        sceneHint = nil
+        showToast("\(plan.shots.count) Shots. Jeder stoppt von selbst", seconds: 2.5)
+    }
+
+    func cancelScene() {
+        if videoRecording { stopRecording() }
+        sceneClips.forEach { try? FileManager.default.removeItem(at: $0) }
+        sceneClips = []
+        scenePlan = nil
+        sceneHint = nil
+    }
+
+    func skipShot() {
+        guard let p = scenePlan else { return }
+        if sceneIndex + 1 < p.shots.count { sceneIndex += 1 } else { finishScene() }
+    }
+
+    /// Ein Shot ist fertig: weiter zum nächsten oder alles zusammensetzen
+    func sceneShotDone(_ url: URL) {
+        sceneClips.append(url)
+        guard let p = scenePlan else { return }
+        if sceneIndex + 1 < p.shots.count {
+            sceneIndex += 1
+            if settings.haptics { UINotificationFeedbackGenerator().notificationOccurred(.success) }
+        } else {
+            finishScene()
+        }
+    }
+
+    func finishScene() {
+        let clips = sceneClips
+        let title = scenePlan?.genre ?? "Szene"
+        scenePlan = nil
+        sceneHint = nil
+        sceneClips = []
+        guard !clips.isEmpty else { return }
+        sceneBusy = true
+        showToast("Szene wird geschnitten", seconds: 4)
+        Task {
+            let out = await ClipEditor.concat(clips)
+            clips.forEach { try? FileManager.default.removeItem(at: $0) }
+            await MainActor.run {
+                self.sceneBusy = false
+                guard let out else { self.showToast("Schneiden fehlgeschlagen"); return }
+                let d = (try? AVURLAsset(url: out).duration.seconds) ?? 0
+                var item = self.library.addVideo(out, mode: "Szene", duration: d)
+                item.note = title
+                self.library.save(item)
+                self.lastClip = item
+                self.lastClipOpen = item
+            }
+        }
+    }
+
+    /// Hinweis, bis Größe und Winkel zum Shot passen
+    static func framingHint(_ shot: SceneShot, subject: CGRect?, pitch: Double) -> String? {
+        switch shot.angle {
+        case .low where pitch < 8: return "Tiefer gehen, nach oben filmen"
+        case .high where pitch > -8: return "Höher halten, nach unten filmen"
+        default: break
+        }
+        guard shot.framing != .detail else { return nil }
+        guard let s = subject else { return "Motiv ins Bild holen" }
+        let r = shot.targetHeight
+        if s.height < r.lowerBound { return "Näher ran" }
+        if s.height > r.upperBound { return "Weiter weg" }
+        return nil
     }
 }

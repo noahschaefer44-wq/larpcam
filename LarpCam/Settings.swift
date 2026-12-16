@@ -75,6 +75,7 @@ final class AppSettings: ObservableObject {
     @Published var videoFollow: Bool { didSet { d.set(videoFollow, forKey: "videoFollow") } }
     @Published var videoTips: Bool { didSet { d.set(videoTips, forKey: "videoTips") } }
     @Published var timelapseEvery: Int { didSet { d.set(timelapseEvery, forKey: "timelapseEvery") } }
+    @Published var speedRamp: Bool { didSet { d.set(speedRamp, forKey: "speedRamp") } }
     @Published var rgbHistogram: Bool { didSet { d.set(rgbHistogram, forKey: "rgbHistogram") } }
     @Published var scannedRecipe: String { didSet { d.set(scannedRecipe, forKey: "scannedRecipe") } }
     @Published var challengeDone: String { didSet { d.set(challengeDone, forKey: "challengeDone") } }
@@ -89,7 +90,7 @@ final class AppSettings: ObservableObject {
                               "filePattern": "LarpCam_{datum}_{nr}", "brightnessBoost": false, "dimUI": false, "lensLock": false,
                               "shutterSound": "System", "disposableDay": "", "disposableUsed": 0,
                               "voice": false, "rgbHistogram": true, "videoQuality": "2160p60", "videoHUD": "Standard",
-                              "videoStab": true, "videoAudio": true, "videoFollow": true, "videoTips": true, "timelapseEvery": 15, "scannedRecipe": "", "challengeDone": ""])
+                              "videoStab": true, "videoAudio": true, "videoFollow": true, "videoTips": true, "timelapseEvery": 15, "speedRamp": false, "scannedRecipe": "", "challengeDone": ""])
         onboarded = d.bool(forKey: "onboarded")
         aiMode = AIMode(rawValue: d.string(forKey: "aiMode") ?? "") ?? .ensemble
         autoScan = d.bool(forKey: "autoScan")
@@ -127,6 +128,7 @@ final class AppSettings: ObservableObject {
         videoFollow = d.bool(forKey: "videoFollow")
         videoTips = d.bool(forKey: "videoTips")
         timelapseEvery = d.integer(forKey: "timelapseEvery")
+        speedRamp = d.bool(forKey: "speedRamp")
         rgbHistogram = d.bool(forKey: "rgbHistogram")
         scannedRecipe = d.string(forKey: "scannedRecipe") ?? ""
         challengeDone = d.string(forKey: "challengeDone") ?? ""
