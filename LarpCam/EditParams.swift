@@ -131,6 +131,8 @@ struct EditParams: Codable, Equatable {
     var caption: String?
     /// Name des Regler-Looks, falls einer gewählt ist
     var recipe: String?
+    /// Grundkorrektur des Entwicklers (Belichtung, Weißabgleich, Tonwerte), auf der alle Looks aufbauen
+    var dev: DevBase?
 
     /// Setzt einen Look als Startpunkt, alle Werte bleiben danach einstellbar
     mutating func apply(_ l: FilmLook) {
@@ -147,7 +149,7 @@ struct EditParams: Codable, Equatable {
     var colorKey: String {
         let parts: [Double] = [temperature, tint, vibrance, gradeShadowHue, gradeShadowAmount, gradeMidHue, gradeMidAmount,
                                gradeHighHue, gradeHighAmount, calRedHue, calRedSat, calGreenHue, calGreenSat,
-                               calBlueHue, calBlueSat, lookAmount] + hue + saturation + luminance
+                               calBlueHue, calBlueSat, lookAmount] + hue + saturation + luminance + curve
         return look.rawValue + parts.map { String(format: "%.3f", $0) }.joined(separator: ",")
     }
 }
@@ -181,4 +183,16 @@ enum StylePreset: String, Codable, CaseIterable, Identifiable {
 struct Stroke: Codable, Equatable {
     var points: [CGPoint]
     var radius: Double
+}
+
+/// Was der Entwickler am Bild selbst korrigiert, unabhängig vom Look
+struct DevBase: Codable, Equatable {
+    var exposure = 0.0
+    var temperature = 0.0
+    var tint = 0.0
+    var highlights = 0.0
+    var shadows = 0.0
+    /// Schwarz- und Weißpunkt nach der Belichtung, sRGB 0…1
+    var black = 0.0
+    var white = 1.0
 }

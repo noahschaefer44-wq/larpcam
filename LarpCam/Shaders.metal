@@ -64,18 +64,7 @@ fragment float4 overlayFragment(VOut in [[stage_in]], constant OverlayUniforms& 
         float sd = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - rad;
         c = over(c, acc, stroke(abs(sd), (u.aligned > 0.5 ? 4.5 : 3.5) * k));
 
-        // gestrichelte Linie vom Motiv zum Ziel, kleines Kreuz am Ziel
-        float2 s = u.subject * u.size, t = u.target * u.size;
-        float len = length(t - s);
-        if (u.aligned < 0.5 && len > 20.0 * k) {
-            float2 dir = (t - s) / len;
-            float along = dot(px - s, dir);
-            float dash = step(0.5, fract(along / (12.0 * k)));
-            float dd = segDist(px, s, t);
-            c = over(c, acc, stroke(dd, 3.0 * k) * dash);
-            float cr = min(segDist(px, t - float2(7.0 * k, 0), t + float2(7.0 * k, 0)), segDist(px, t - float2(0, 7.0 * k), t + float2(0, 7.0 * k)));
-            c = over(c, acc, stroke(cr, 2.0 * k));
-        }
+        // Kein Pfeil, keine Linie: nur der Rahmen zeigt, wohin es geht
     }
 
     // Gitter, wenn kein Rahmen geführt wird

@@ -59,9 +59,6 @@ enum Develop {
             cube.setValue(img, forKey: kCIInputImageKey)
             img = cube.outputImage ?? img
         }
-        if p.curve != [0, 0.25, 0.5, 0.75, 1] {
-            img = toneCurve(img, [(0, p.curve[0]), (0.25, p.curve[1]), (0.5, p.curve[2]), (0.75, p.curve[3]), (1, p.curve[4])])
-        }
         if p.lut != nil {
             img = LUTStore.shared.apply(p.lut, amount: p.lutAmount, to: img.cropped(to: e))
         }

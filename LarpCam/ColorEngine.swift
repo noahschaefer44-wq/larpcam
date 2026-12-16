@@ -10,6 +10,7 @@ enum FilmLook: String, Codable, CaseIterable, Identifiable {
     case faded = "Verblasst"
     case cine = "Kino"
     case silver = "Silber"
+    case mono = "Mono"
 
     var id: String { rawValue }
 
@@ -23,7 +24,8 @@ enum FilmLook: String, Codable, CaseIterable, Identifiable {
         case .night: return Preset(grain: 0.3, halation: 0.25, fade: 0.03, vignette: 0.15)
         case .faded: return Preset(grain: 0.12, halation: 0.06, fade: 0.3, vignette: 0.06)
         case .cine: return Preset(grain: 0.1, halation: 0.18, fade: 0.05, vignette: 0.18)
-        case .silver: return Preset(grain: 0.2, halation: 0, fade: 0.04, vignette: 0.12)
+        case .silver: return Preset(grain: 0.12, halation: 0, fade: 0.02, vignette: 0.06)
+        case .mono: return Preset(grain: 0.1, halation: 0, fade: 0, vignette: 0.05)
         }
     }
 
@@ -36,27 +38,31 @@ enum FilmLook: String, Codable, CaseIterable, Identifiable {
         case .natural:
             return (r, g, b)
         case .warm:
-            let (rr, gg, bb) = sat(0.9)
-            return (s(rr, 0.35) * 1.04 + 0.015, s(gg, 0.35) * 1.0 + 0.005, s(bb, 0.35) * 0.9 + 0.02)
+            let (rr, gg, bb) = sat(0.94)
+            return (s(rr, 0.12) * 1.02 + 0.008, s(gg, 0.12) + 0.004, s(bb, 0.12) * 0.95 + 0.012)
         case .clear:
-            let (rr, gg, bb) = sat(1.05)
-            return (s(rr, 0.45) * 0.97, s(gg, 0.45), s(bb, 0.45) * 1.03 + 0.01)
+            let (rr, gg, bb) = sat(1.03)
+            return (s(rr, 0.15) * 0.985, s(gg, 0.15), s(bb, 0.15) * 1.015 + 0.005)
         case .night:
-            let (rr, gg, bb) = sat(0.85)
-            // Schatten ins Grünblau, Lichter warm
-            return (s(rr, 0.5) + 0.04 * l, s(gg, 0.5) + 0.02 * (1 - l), s(bb, 0.5) + 0.05 * (1 - l))
+            let (rr, gg, bb) = sat(0.9)
+            return (s(rr, 0.18) + 0.02 * l, s(gg, 0.18) + 0.01 * (1 - l), s(bb, 0.18) + 0.03 * (1 - l))
         case .faded:
-            let (rr, gg, bb) = sat(0.75)
-            return (rr * 0.92 + 0.06, gg * 0.92 + 0.05, bb * 0.9 + 0.07)
+            let (rr, gg, bb) = sat(0.82)
+            return (rr * 0.95 + 0.035, gg * 0.95 + 0.03, bb * 0.94 + 0.04)
         case .cine:
-            let (rr, gg, bb) = sat(0.95)
-            let shadow = 1 - l, light = l
-            return (s(rr, 0.4) + 0.05 * light - 0.02 * shadow,
-                    s(gg, 0.4) + 0.01 * shadow,
-                    s(bb, 0.4) + 0.06 * shadow - 0.04 * light)
+            let (rr, gg, bb) = sat(0.94)
+            let shadow = (1 - l) * (1 - l), light = l * l
+            return (s(rr, 0.12) + 0.03 * light - 0.012 * shadow,
+                    s(gg, 0.12) + 0.006 * shadow,
+                    s(bb, 0.12) + 0.035 * shadow - 0.025 * light)
         case .silver:
-            let v = s(l, 0.65)
-            return (v, v, v * 0.985)
+            // weiches Schwarzweiß, minimal warm getont wie Barytpapier
+            let v = 0.30 * r + 0.59 * g + 0.11 * b
+            return (v * 1.006, v, v * 0.982)
+        case .mono:
+            // panchromatisch mit leichtem Gelbfilter: Himmel etwas dunkler, Haut etwas heller
+            let v = 0.36 * r + 0.56 * g + 0.08 * b
+            return (v, v, v)
         }
     }
 
@@ -85,7 +91,7 @@ enum ColorEngine {
     }
 
     static func isIdentity(_ p: EditParams) -> Bool {
-        p.look == .natural && p.temperature == 0 && p.tint == 0 && p.vibrance == 0 &&
+        p.curve == [0, 0.25, 0.5, 0.75, 1] && p.look == .natural && p.temperature == 0 && p.tint == 0 && p.vibrance == 0 &&
             p.gradeShadowAmount == 0 && p.gradeMidAmount == 0 && p.gradeHighAmount == 0 &&
             p.calRedHue == 0 && p.calRedSat == 0 && p.calGreenHue == 0 && p.calGreenSat == 0 &&
             p.calBlueHue == 0 && p.calBlueSat == 0 &&
@@ -101,6 +107,9 @@ enum ColorEngine {
         let n = size
         var data = [Float](repeating: 0, count: n * n * n * 4)
         let sh = hueRGB(p.gradeShadowHue), mh = hueRGB(p.gradeMidHue), hh = hueRGB(p.gradeHighHue)
+        let curveOn = p.curve != [0, 0.25, 0.5, 0.75, 1]
+        let spline = MonotoneCurve(ys: p.curve)
+        func curveMap(_ x: Double) -> Double { spline.value(x) }
         for bi in 0..<n {
             for gi in 0..<n {
                 for ri in 0..<n {
@@ -159,6 +168,11 @@ enum ColorEngine {
                         b += (o.2 - b) * p.lookAmount
                     }
 
+                    // Gradationskurve im sRGB-Raum, monoton und weich
+                    if curveOn {
+                        r = curveMap(clamp(r)); g = curveMap(clamp(g)); b = curveMap(clamp(b))
+                    }
+
                     let i = (bi * n * n + gi * n + ri) * 4
                     data[i] = Float(clamp(r)); data[i + 1] = Float(clamp(g)); data[i + 2] = Float(clamp(b)); data[i + 3] = 1
                 }
@@ -202,5 +216,41 @@ enum ColorEngine {
         }
         let hh = h / 360
         return (f(hh + 1.0 / 3), f(hh), f(hh - 1.0 / 3))
+    }
+}
+
+/// Monotone kubische Kurve durch fünf Punkte bei 0, ¼, ½, ¾ und 1 (Fritsch-Carlson), ohne Überschwinger
+struct MonotoneCurve {
+    private let xs: [Double] = [0, 0.25, 0.5, 0.75, 1]
+    private let ys: [Double]
+    private let m: [Double]
+
+    init(ys: [Double]) {
+        let y = ys.count == 5 ? ys : [0, 0.25, 0.5, 0.75, 1]
+        self.ys = y
+        var d = [Double](repeating: 0, count: 4)
+        for i in 0..<4 { d[i] = (y[i + 1] - y[i]) / 0.25 }
+        var t = [Double](repeating: 0, count: 5)
+        t[0] = d[0]; t[4] = d[3]
+        for i in 1..<4 { t[i] = d[i - 1] * d[i] <= 0 ? 0 : (d[i - 1] + d[i]) / 2 }
+        for i in 0..<4 where d[i] == 0 { t[i] = 0; t[i + 1] = 0 }
+        for i in 0..<4 where d[i] != 0 {
+            let a = t[i] / d[i], b = t[i + 1] / d[i]
+            let h = a * a + b * b
+            if h > 9 {
+                let k = 3 / h.squareRoot()
+                t[i] = k * a * d[i]; t[i + 1] = k * b * d[i]
+            }
+        }
+        m = t
+    }
+
+    func value(_ x0: Double) -> Double {
+        let x = max(0, min(1, x0))
+        let i = min(3, Int(x / 0.25))
+        let h = 0.25, u = (x - xs[i]) / h
+        let h00 = 2 * u * u * u - 3 * u * u + 1, h10 = u * u * u - 2 * u * u + u
+        let h01 = -2 * u * u * u + 3 * u * u, h11 = u * u * u - u * u
+        return max(0, min(1, h00 * ys[i] + h10 * h * m[i] + h01 * ys[i + 1] + h11 * h * m[i + 1]))
     }
 }

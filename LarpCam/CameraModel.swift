@@ -168,6 +168,8 @@ final class CameraModel: NSObject, ObservableObject {
     private var filter = PlanFilter()
     private let sequence = VNSequenceRequestHandler()
     private var tracker: VNTrackObjectRequest?
+    private var frameAspect: CGFloat = 0.75
+    private var trackScale: CGFloat = 1
     private var vis = Composer.full
     private var wantedFrame: CGRect??
     private var currentPose: Pose?
@@ -635,8 +637,8 @@ final class CameraModel: NSObject, ObservableObject {
         if settings.autoCapture && aligned && !busyCapture && Date() > cooldownUntil {
             if reachedSince == nil { reachedSince = Date() }
             let t = Date().timeIntervalSince(reachedSince!)
-            autoShot = min(1, t / 1.2)
-            if t >= 1.2 {
+            autoShot = min(1, t / 0.7)
+            if t >= 0.7 {
                 reachedSince = nil
                 autoShot = 0
                 cooldownUntil = Date().addingTimeInterval(2.5)
@@ -773,9 +775,20 @@ final class CameraModel: NSObject, ObservableObject {
         var state = guideState
         if state == .guiding, frameRect != nil {
             if let tb = track(pb) {
+                // Rahmen klebt an der Szene: Mitte und Größe vom Tracker, Seitenverhältnis bleibt das gewählte
                 let vb = toVis(tb)
-                let side = (vb.width + vb.height) / 2
-                frameRect = CGRect(x: vb.midX - side / 2, y: vb.midY - side / 2, width: side, height: side)
+                let area = vb.width * vb.height * trackScale
+                let w = (area * frameAspect).squareRoot(), h = (area / frameAspect).squareRoot()
+                let target = CGRect(x: vb.midX - w / 2, y: vb.midY - h / 2, width: w, height: h)
+                if let old = frameRect {
+                    // kleine Zitterbewegungen des Trackers ignorieren
+                    let move = hypot(target.midX - old.midX, target.midY - old.midY)
+                    let k: CGFloat = move < 0.006 ? 0.0 : (move < 0.03 ? 0.45 : 0.8)
+                    frameRect = CGRect(x: old.minX + (target.minX - old.minX) * k, y: old.minY + (target.minY - old.minY) * k,
+                                       width: old.width + (target.width - old.width) * k, height: old.height + (target.height - old.height) * k)
+                } else {
+                    frameRect = target
+                }
             } else {
                 // Rahmen verloren: an der letzten Stelle neu suchen
                 lastLostFrame = frameRect
@@ -808,7 +821,7 @@ final class CameraModel: NSObject, ObservableObject {
             smoothed = guidePlan(p.crop)
             // Ziel erreicht: Rahmen füllt das Bild
             let c = p.crop
-            if abs(c.midX - 0.5) < 0.035 && abs(c.midY - 0.5) < 0.035 && c.width > 0.9 {
+            if abs(c.midX - 0.5) < 0.04 && abs(c.midY - 0.5) < 0.04 && max(c.width, c.height) > 0.9 {
                 state = .reached
                 frameRect = nil
                 tracker = nil
@@ -933,7 +946,13 @@ final class CameraModel: NSObject, ObservableObject {
         guideState = state
         frameRect = frame
         filter.reset()
-        if let f = frame { startTracker(toFull(f)) } else { tracker = nil }
+        if let f = frame {
+            frameAspect = max(0.2, f.width / max(f.height, 0.01))
+            // Der Tracker folgt dem Kern des Ausschnitts, der Rahmen ist etwas größer
+            let core = f.insetBy(dx: f.width * 0.15, dy: f.height * 0.15)
+            trackScale = (f.width * f.height) / max(core.width * core.height, 0.0001)
+            startTracker(toFull(core))
+        } else { tracker = nil }
         DispatchQueue.main.async {
             self.guide = state
             self.weakScene = state == .weak
@@ -946,12 +965,12 @@ final class CameraModel: NSObject, ObservableObject {
     private func autoZoomIfCentered() {
         guard settings.autoZoom, guide == .guiding, let p = plan, Date() > zoomingUntil, let d = device else { return }
         let c = p.crop
-        guard abs(c.midX - 0.5) < 0.05, abs(c.midY - 0.5) < 0.05, c.width < 0.88 else { return }
+        guard abs(c.midX - 0.5) < 0.06, abs(c.midY - 0.5) < 0.06, max(c.width, c.height) < 0.88 else { return }
         zoomingUntil = Date().addingTimeInterval(1.5)
         sessionQ.async {
             guard (try? d.lockForConfiguration()) != nil else { return }
             let maxZoom = min(d.maxAvailableVideoZoomFactor, self.baseZoom * 10)
-            let target = min(max(d.videoZoomFactor / max(0.1, c.width), d.minAvailableVideoZoomFactor), maxZoom)
+            let target = min(max(d.videoZoomFactor / max(0.1, max(c.width, c.height)), d.minAvailableVideoZoomFactor), maxZoom)
             d.ramp(toVideoZoomFactor: target, withRate: 3)
             d.unlockForConfiguration()
             DispatchQueue.main.async { self.zoom = target / self.baseZoom }

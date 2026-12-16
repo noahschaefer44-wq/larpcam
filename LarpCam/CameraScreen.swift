@@ -76,10 +76,10 @@ struct CameraScreen: View {
                 .padding(.horizontal, 28)
                 .padding(.top, 12)
                 .padding(.bottom, 8)
-                .overlay(alignment: .top) {
+                .overlay(alignment: calloutText == "Zum Scannen tippen" ? .topTrailing : .top) {
                     if let c = calloutText, hud {
                         Callout(text: c)
-                            .offset(y: -40)
+                            .offset(x: c == "Zum Scannen tippen" ? -2 : 0, y: -40)
                             .allowsHitTesting(false)
                             .transition(.opacity.combined(with: .scale(scale: 0.9, anchor: .bottom)))
                     }

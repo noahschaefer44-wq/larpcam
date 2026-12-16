@@ -61,7 +61,14 @@ jobs:
             -destination "id=$UDID" \
             -derivedDataPath build-test \
             -skipPackagePluginValidation \
-            CODE_SIGNING_ALLOWED=NO 2>&1 | grep -E "Test Case|error:|XCTAssert|EDITOR|LOOK|LUT |LAMA|ESRGAN|DEPTH|MASKS|STACK|FUSE|PLANET|PROBE|VIDEO|    in:|    out:|Executed" || true
+            CODE_SIGNING_ALLOWED=NO 2>&1 | grep -E "Test Case|error:|XCTAssert|DEV |EDITOR|LOOK|LUT |LAMA|ESRGAN|DEPTH|MASKS|STACK|FUSE|PLANET|PROBE|VIDEO|    in:|    out:|Executed" || true
+
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: looks
+          path: /tmp/larpcam-looks
+          if-no-files-found: ignore
 
       - name: Als IPA verpacken
         run: |

@@ -342,3 +342,49 @@ final class CreativeTests: XCTestCase {
         XCTAssertEqual(CameraModel.framingHint(close, subject: CGRect(x: 0.4, y: 0.4, width: 0.1, height: 0.1), pitch: 0), "Näher ran")
     }
 }
+
+/// Entwickelt echte Fotos mit allen Looks und legt Kontaktbögen ab, damit man sie ansehen kann
+final class DevelopGalleryTests: XCTestCase {
+    func testDevelopGallery() throws {
+        let names = ["zimmer", "fruits", "building", "home", "orange", "baboon"]
+        let out = URL(fileURLWithPath: "/tmp/larpcam-looks")
+        try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+        for n in names {
+            guard let url = Bundle(for: Self.self).url(forResource: n, withExtension: "jpg"),
+                  let src = CIImage(contentsOf: url) else { print("DEV fehlt", n); continue }
+            let img = Composer.downscaled(Composer.origin(src), maxSide: 480)
+            var p = EditParams()
+            let r = AutoRecipe.apply(to: &p, image: img, style: .natural)
+            let st = AutoRecipe.measure(img)
+            print("DEV \(n): \(r.name) | \(r.reason) | farbig \(Int(st.colorfulness)) stich \(String(format: "%.2f", st.cast)) p50 \(String(format: "%.2f", st.p50)) range \(String(format: "%.2f", st.range)) ev \(p.dev?.exposure ?? 0) temp \(String(format: "%.2f", p.dev?.temperature ?? 0)) curve \(p.curve)")
+
+            var tiles: [(String, CGImage)] = []
+            if let cg = Composer.ctx.createCGImage(img, from: img.extent) { tiles.append(("Original", cg)) }
+            var auto = p; auto.frame = .plain
+            let a = Develop.tone(Develop.geometry(img, auto), auto, auto: [])
+            if let cg = Composer.ctx.createCGImage(a, from: a.extent) { tiles.append(("AUTO " + r.name, cg)) }
+            for rec in LookRecipe.all {
+                var q = p
+                rec.apply(to: &q)
+                q.frame = .plain
+                let o = Develop.tone(Develop.geometry(img, q), q, auto: [])
+                if let cg = Composer.ctx.createCGImage(o, from: o.extent) { tiles.append((rec.name, cg)) }
+                let s = PipelineTests.stats(o)
+                XCTAssertLessThan(s.mean, 0.93, "\(rec.name) auf \(n) ist fast weiß")
+            }
+            // Kontaktbogen: 6 Spalten
+            let tw: CGFloat = 240, th = tw * img.extent.height / img.extent.width
+            let cols = 6, rows = (tiles.count + cols - 1) / cols
+            let fmt = UIGraphicsImageRendererFormat(); fmt.scale = 1
+            let sheet = UIGraphicsImageRenderer(size: CGSize(width: CGFloat(cols) * tw, height: CGFloat(rows) * (th + 24)), format: fmt).image { ctx in
+                UIColor.black.setFill(); ctx.fill(CGRect(x: 0, y: 0, width: CGFloat(cols) * tw, height: CGFloat(rows) * (th + 24)))
+                for (i, t) in tiles.enumerated() {
+                    let x = CGFloat(i % cols) * tw, y = CGFloat(i / cols) * (th + 24)
+                    UIImage(cgImage: t.1).draw(in: CGRect(x: x + 2, y: y + 2, width: tw - 4, height: th - 4))
+                    (t.0 as NSString).draw(at: CGPoint(x: x + 4, y: y + th + 2), withAttributes: [.font: UIFont.systemFont(ofSize: 14, weight: .semibold), .foregroundColor: UIColor.white])
+                }
+            }
+            try sheet.jpegData(compressionQuality: 0.85)?.write(to: out.appendingPathComponent(n + ".jpg"))
+        }
+    }
+}

@@ -235,6 +235,7 @@ final class EditorModel: ObservableObject {
                 self.beforeAuto = p0
                 self.params = p
                 self.recipe = r
+                self.renderLookThumbs()
             }
         }
     }
@@ -296,6 +297,45 @@ final class EditorModel: ObservableObject {
         }
     }
 
+    // MARK: Verlauf
+
+    @Published private(set) var undoStack: [EditParams] = []
+    @Published private(set) var redoStack: [EditParams] = []
+    private var stepping = false
+    private var lastRecord = Date.distantPast
+
+    /// Vorherigen Stand merken; schnelle Folgeänderungen (ein Reglerzug) zählen als ein Schritt
+    func record(_ old: EditParams) {
+        guard !stepping, !analyzing else { return }
+        let now = Date()
+        if now.timeIntervalSince(lastRecord) > 0.6 || undoStack.isEmpty {
+            undoStack.append(old)
+            if undoStack.count > 60 { undoStack.removeFirst() }
+            redoStack.removeAll()
+        }
+        lastRecord = now
+    }
+
+    func undo() {
+        guard let p = undoStack.popLast() else { return }
+        stepping = true
+        redoStack.append(params)
+        params = p
+        DispatchQueue.main.async { self.stepping = false }
+    }
+
+    func redo() {
+        guard let p = redoStack.popLast() else { return }
+        stepping = true
+        undoStack.append(params)
+        params = p
+        DispatchQueue.main.async { self.stepping = false }
+    }
+
+    func deleteItem() {
+        store.delete(item)
+    }
+
     func saveEdit() {
         item.params = params
         let thumb = preview?.cgImage
@@ -331,6 +371,8 @@ struct EditorScreen: View {
     @State private var aiSub: AITool.Sub = .subject
     @State private var brush: Double = 0.03
     @State private var liveStroke: [CGPoint] = []
+    @State private var lutMode = false
+    @State private var confirmDelete = false
 
     init(item: LibraryItem, close: @escaping () -> Void) {
         self.close = close
@@ -339,10 +381,6 @@ struct EditorScreen: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            topBar
-                .padding(.horizontal, 16)
-                .frame(height: 56)
-
             GeometryReader { geo in
                 let img = showOriginal ? (m.original ?? m.preview) : m.preview
                 let rect = fitRect(img?.size, in: CGSize(width: geo.size.width - 32, height: geo.size.height)).offsetBy(dx: 16, dy: 0)
@@ -383,18 +421,41 @@ struct EditorScreen: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .padding(.top, 12)
+            .overlay(alignment: .top) {
+                if m.analyzing {
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.small).tint(Palette.ink)
+                        Text("Wird entwickelt")
+                    }
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(Palette.ink)
+                    .padding(.horizontal, 14)
+                    .frame(height: 32)
+                    .background(Color.black.opacity(0.6), in: Capsule())
+                    .padding(.top, 20)
+                }
+            }
 
-            status
-                .frame(height: 44)
+            tabBar
+                .padding(.horizontal, 16)
+                .padding(.top, 16)
 
             toolArea
                 .frame(maxWidth: .infinity)
-                .frame(height: 180)
+                .frame(height: 176)
                 .clipped()
 
-            tabBar
-                .padding(.horizontal, 12)
+            bottomBar
+                .padding(.horizontal, 16)
                 .padding(.bottom, 8)
+        }
+        .onChange(of: m.params) { old, _ in m.record(old) }
+        .confirmationDialog("Foto löschen?", isPresented: $confirmDelete, titleVisibility: .visible) {
+            Button("Löschen", role: .destructive) {
+                m.deleteItem()
+                close()
+            }
         }
         .background(Palette.bg.ignoresSafeArea())
         .onAppear { m.load() }
@@ -580,34 +641,109 @@ struct EditorScreen: View {
 
     // MARK: Werkzeuge
 
+    private static let mainTabs: [Tab] = [.looks, .light, .effects, .frame]
+
     private var tabBar: some View {
-        ScrollViewReader { proxy in
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 4) {
-                    ForEach(Tab.allCases) { t in
-                        Button { tab = t } label: {
-                            VStack(spacing: 4) {
-                                Text(t.rawValue)
-                                    .font(.system(size: 15, weight: tab == t ? .semibold : .medium))
-                                    .foregroundStyle(tab == t ? Palette.ink : Palette.mut)
-                                Circle()
-                                    .fill(Palette.acc)
-                                    .frame(width: 5, height: 5)
-                                    .opacity(changed(t) ? 1 : 0)
-                            }
-                            .padding(.horizontal, 14)
-                            .frame(height: 48)
-                            .background(tab == t ? Palette.s2 : .clear, in: Capsule())
-                            .contentShape(Capsule())
+        HStack(spacing: 0) {
+            ForEach(Self.mainTabs) { t in
+                Button { tab = t; if t == .looks { lutMode = false } } label: {
+                    Text(t.rawValue)
+                        .font(.system(size: 15, weight: tab == t ? .semibold : .medium))
+                        .foregroundStyle(tab == t ? Palette.ink : Palette.mut)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                        .frame(maxWidth: .infinity, minHeight: 40)
+                        .background(tab == t ? Palette.s2 : .clear, in: Capsule())
+                        .overlay(alignment: .topTrailing) {
+                            Circle().fill(Palette.acc).frame(width: 5, height: 5)
+                                .opacity(changed(t) && tab != t ? 1 : 0)
+                                .offset(x: -6, y: 6)
                         }
-                        .buttonStyle(PressStyle())
-                        .id(t)
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(PressStyle())
+            }
+            Menu {
+                Button { tab = .color } label: { Label("Farbe", systemImage: "paintpalette") }
+                Button { tab = .crop } label: { Label("Zuschnitt", systemImage: "crop") }
+                Button { tab = .ai } label: { Label("KI-Werkzeuge", systemImage: "lasso") }
+                Button { tab = .looks; lutMode = true } label: { Label("LUTs", systemImage: "cube") }
+                Button { m.autoEdit() } label: { Label("Neu entwickeln", systemImage: "wand.and.stars") }
+                Divider()
+                Button { share(story: false) } label: { Label("Foto teilen", systemImage: "square.and.arrow.up") }
+                Button { share(story: true) } label: { Label("Für TikTok und Reels (9:16)", systemImage: "rectangle.portrait") }
+                Button { shareBeforeAfter() } label: { Label("Vorher/Nachher-Video", systemImage: "film") }
+                Button { shareRecipe() } label: { Label("Rezept als QR-Code", systemImage: "qrcode") }
+            } label: {
+                Image(systemName: "ellipsis")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(Self.mainTabs.contains(tab) && !lutMode ? Palette.mut : Palette.ink)
+                    .frame(width: 44, height: 40)
+                    .background(Self.mainTabs.contains(tab) && !lutMode ? .clear : Palette.s2, in: Capsule())
+                    .contentShape(Capsule())
+            }
+            .accessibilityLabel("Mehr")
+        }
+        .padding(4)
+        .background(Palette.s1, in: Capsule())
+    }
+
+    /// Unten wie bei einer Dunkelkammer: verwerfen, zurück, vor, sichern
+    private var bottomBar: some View {
+        HStack(spacing: 0) {
+            Button { confirmDelete = true } label: {
+                Text("Löschen")
+                    .font(.system(size: 16, weight: .medium))
+                    .foregroundStyle(Palette.ink)
+                    .padding(.horizontal, 22)
+                    .frame(height: 48)
+                    .background(Palette.s1, in: Capsule())
+            }
+            .buttonStyle(PressStyle())
+            Spacer(minLength: 8)
+            Button { m.undo() } label: {
+                Image(systemName: "arrow.uturn.backward")
+                    .font(.system(size: 18, weight: .medium))
+                    .frame(width: 48, height: 48)
+            }
+            .disabled(m.undoStack.isEmpty)
+            .foregroundStyle(m.undoStack.isEmpty ? Palette.mut.opacity(0.5) : Palette.ink)
+            .accessibilityLabel("Rückgängig")
+            Button { m.redo() } label: {
+                Image(systemName: "arrow.uturn.forward")
+                    .font(.system(size: 18, weight: .medium))
+                    .frame(width: 48, height: 48)
+            }
+            .disabled(m.redoStack.isEmpty)
+            .foregroundStyle(m.redoStack.isEmpty ? Palette.mut.opacity(0.5) : Palette.ink)
+            .accessibilityLabel("Wiederholen")
+            Spacer(minLength: 8)
+            Button {
+                m.saveEdit()
+                saveState = "Wird gesichert"
+                Task {
+                    if let data = await m.export() {
+                        AutoEdit.saveToPhotos(data, name: FileNamer.next(mode: m.item.mode)) { _ in close() }
+                    } else {
+                        await MainActor.run { close() }
                     }
                 }
-                .padding(4)
+            } label: {
+                HStack(spacing: 8) {
+                    if saveState != nil {
+                        ProgressView().controlSize(.small).tint(Palette.onAcc)
+                    } else {
+                        Image(systemName: "checkmark").font(.system(size: 15, weight: .bold))
+                    }
+                    Text("Sichern").font(.system(size: 16, weight: .semibold))
+                }
+                .foregroundStyle(Palette.onAcc)
+                .padding(.horizontal, 22)
+                .frame(height: 48)
+                .background(Palette.acc, in: Capsule())
             }
-            .background(Palette.s1, in: Capsule())
-            .onChange(of: tab) { _, t in withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(t, anchor: .center) } }
+            .buttonStyle(PressStyle())
+            .disabled(saveState != nil || m.analyzing)
         }
     }
 
@@ -628,7 +764,7 @@ struct EditorScreen: View {
     @ViewBuilder
     private var toolArea: some View {
         switch tab {
-        case .looks: LooksTool(m: m) { tab = .light }
+        case .looks: LooksTool(m: m, luts: $lutMode) { tab = .light }
         case .ai: AITool(m: m, sub: $aiSub, brush: $brush)
         case .light: ParamTool(params: $m.params, items: ParamItem.light)
         case .color: ColorTool(params: $m.params)
@@ -781,10 +917,10 @@ struct ValueSlider: View {
 
 struct LooksTool: View {
     @ObservedObject var m: EditorModel
+    @Binding var luts: Bool
     var openAdjust: () -> Void = {}
     @AppStorage("lookTipSeen") private var tipSeen = false
     @ObservedObject private var store = LUTStore.shared
-    @State private var luts = false
     @State private var category = LUTStore.shared.categories.first ?? ""
     @State private var importing = false
     @State private var message: String?
@@ -793,26 +929,23 @@ struct LooksTool: View {
 
     var body: some View {
         VStack(spacing: 10) {
+            if luts {
             HStack(spacing: 8) {
-                Button { m.autoEdit() } label: {
-                    Text("Auto")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(Palette.onAcc)
-                        .padding(.horizontal, 14)
-                        .frame(height: 28)
+                Button { luts = false } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "chevron.left").font(.system(size: 12, weight: .semibold))
+                        Text("Looks").font(.system(size: 14, weight: .medium))
+                    }
+                    .foregroundStyle(Palette.ink)
+                    .frame(height: 32)
                 }
-                .buttonStyle(PressStyle())
-                .glass(Capsule(), tint: Palette.acc)
-                .accessibilityLabel("Automatisch bearbeiten")
-                segment("Looks", on: !luts) { luts = false }
-                segment("LUTs", on: luts) { luts = true }
                 Spacer()
                 if let r = RecipeCode.decode(settings.scannedRecipe) {
                     Button { m.params = RecipeCode.apply(r, to: m.params) } label: {
                         Image(systemName: "qrcode").font(.system(size: 14, weight: .medium)).foregroundStyle(Palette.acc)
                             .frame(width: 32, height: 32)
                     }
-                    .glass(Circle())
+                    .background(Palette.s1, in: Circle())
                     .accessibilityLabel("Gescanntes Rezept anwenden")
                 }
                 if luts {
@@ -827,6 +960,7 @@ struct LooksTool: View {
                 }
             }
             .padding(.horizontal, 16)
+            }
 
             if luts {
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -875,7 +1009,7 @@ struct LooksTool: View {
                                     Group {
                                         if let img = m.recipeThumbs[r.name] { Image(uiImage: img).resizable().scaledToFill() } else { Palette.s1 }
                                     }
-                                    .frame(width: 64, height: 80)
+                                    .frame(width: 76, height: 100)
                                     .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                                     .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(on ? Palette.acc : .clear, lineWidth: 2))
                                     .overlay {
@@ -899,17 +1033,19 @@ struct LooksTool: View {
                     }
                     .padding(.horizontal, 16)
                 }
-                .frame(height: 104)
+                .frame(height: 128)
                 .mask(EdgeFade())
                 .overlay(alignment: .top) {
                     if !tipSeen && m.params.recipe != nil && m.params.recipe != "Natur" {
-                        Text("Jeder Look ist aus Reglern gebaut. Nochmal tippen zeigt sie.")
+                        Text("Jeder Look besteht aus Reglern. Nochmal antippen zeigt sie.")
                             .font(.system(size: 13, weight: .medium))
                             .foregroundStyle(Palette.onAcc)
+                            .multilineTextAlignment(.center)
                             .padding(.horizontal, 12)
-                            .frame(height: 32)
-                            .background(Palette.acc, in: Capsule())
-                            .offset(y: -38)
+                            .padding(.vertical, 8)
+                            .background(Palette.acc, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .padding(.horizontal, 32)
+                            .offset(y: -44)
                             .onTapGesture { tipSeen = true }
                     }
                 }

@@ -85,9 +85,10 @@ final class AppSettings: ObservableObject {
     @Published var saveScan: Bool { didSet { d.set(saveScan, forKey: "saveScan") } }
     @Published var alsoPhotos: Bool { didSet { d.set(alsoPhotos, forKey: "alsoPhotos") } }
     @Published var keepRAW: Bool { didSet { d.set(keepRAW, forKey: "keepRAW") } }
+    @Published var developFrame: String { didSet { d.set(developFrame, forKey: "developFrame") } }
 
     init() {
-        d.register(defaults: ["aiMode": "ensemble", "autoScan": true, "autoCapture": false, "autoZoom": false,
+        d.register(defaults: ["aiMode": "ensemble", "autoScan": false, "autoCapture": true, "autoZoom": true,
                               "autoEdit": true, "editStyle": "natural", "haptics": true, "showLevel": true,
                               "defaultAspect": "3:4", "burst": true, "watermark": true,
                               "photoFormat": "HEIF", "resolution": 12, "peaking": true, "peakingColor": "Gelb", "zebra": false,
@@ -96,9 +97,14 @@ final class AppSettings: ObservableObject {
                               "shutterSound": "System", "disposableDay": "", "disposableUsed": 0,
                               "voice": false, "rgbHistogram": true, "videoQuality": "2160p60", "videoHUD": "Standard",
                               "videoStab": true, "videoAudio": true, "videoFollow": true, "videoTips": true, "timelapseEvery": 15, "speedRamp": false, "scannedRecipe": "", "challengeDone": "",
-                              "captionStyle": "Editorial", "suggestPoses": true, "saveScan": true, "alsoPhotos": false, "keepRAW": true])
+                              "captionStyle": "Editorial", "suggestPoses": true, "saveScan": true, "alsoPhotos": false, "keepRAW": true, "developFrame": "Daten"])
         onboarded = d.bool(forKey: "onboarded")
         aiMode = AIMode(rawValue: d.string(forKey: "aiMode") ?? "") ?? .ensemble
+        // Ab 3.1: Scan nur auf Knopfdruck, danach zoomt und löst LarpCam selbst aus
+        if !d.bool(forKey: "flow31") {
+            d.set(true, forKey: "flow31")
+            d.set(false, forKey: "autoScan"); d.set(true, forKey: "autoZoom"); d.set(true, forKey: "autoCapture"); d.set(true, forKey: "autoEdit")
+        }
         autoScan = d.bool(forKey: "autoScan")
         autoCapture = d.bool(forKey: "autoCapture")
         autoZoom = d.bool(forKey: "autoZoom")
@@ -143,6 +149,7 @@ final class AppSettings: ObservableObject {
         saveScan = d.bool(forKey: "saveScan")
         alsoPhotos = d.bool(forKey: "alsoPhotos")
         keepRAW = d.bool(forKey: "keepRAW")
+        developFrame = d.string(forKey: "developFrame") ?? "Daten"
     }
 
     /// Für Hintergrund-Threads: direkt aus UserDefaults
@@ -183,7 +190,7 @@ struct SettingsScreen: View {
                             Button { s.captionStyle = c } label: {
                                 VStack(spacing: 8) {
                                     Text("Was ich sehe")
-                                        .font(c.font(20))
+                                        .font(c.font(17))
                                         .foregroundStyle(on ? Palette.acc : Palette.ink)
                                         .lineLimit(1)
                                         .minimumScaleFactor(0.7)
@@ -207,6 +214,9 @@ struct SettingsScreen: View {
                 Section {
                     Toggle("Auch in Fotos sichern", isOn: $s.alsoPhotos)
                     Toggle("RAW-Originale behalten", isOn: $s.keepRAW)
+                    Picker("Rahmen beim Entwickeln", selection: $s.developFrame) {
+                        ForEach(FrameStyle.allCases) { Text($0.rawValue).tag($0.rawValue) }
+                    }
                     HStack {
                         Text("Speicher")
                         Spacer()

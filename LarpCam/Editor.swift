@@ -40,15 +40,23 @@ enum AutoEdit {
                 cands.append((Composer.full, CropEngine.score(Composer.full, info)))
             }
         }
+        // Nur zuschneiden, wenn es deutlich besser wird und genug Bild bleibt.
+        // Ein Rahmen aus dem Scan hat Vorrang, der Fotograf hat ihn schon bestätigt.
         let ruleMax = cands.map { $0.1 }.max() ?? 0
         var best = Composer.full
         var bestScore: Float = -10
-        for (c, rule) in cands {
-            let a = await Aesthetics.score(Composer.crop(base, c)) ?? -1
-            let total = a + Float(max(-2, rule - ruleMax)) * 0.15
-            if total > bestScore { bestScore = total; best = c }
+        var fullScore: Float = -10
+        if start.crop == Composer.full {
+            for (c, rule) in cands {
+                let a = await Aesthetics.score(Composer.crop(base, c)) ?? -1
+                let total = a + Float(max(-2, rule - ruleMax)) * 0.15
+                if c == Composer.full { fullScore = total }
+                guard c == Composer.full || c.width * c.height >= 0.5 else { continue }
+                if total > bestScore { bestScore = total; best = c }
+            }
+            if best != Composer.full && bestScore < fullScore + 0.25 { best = Composer.full }
+            p.crop = best
         }
-        p.crop = best
         report.tried = cands.count
         report.before = await Aesthetics.score(Develop.geometry(small, start))
 
@@ -67,7 +75,7 @@ enum AutoEdit {
             report.after = sA ?? sB
         }
 
-        // Ein-Klick-Bearbeitung passend zum Motiv
+        // Entwickeln: Grundkorrektur und Look passend zum Motiv
         if AppSettings.shared.autoEdit {
             report.beforeRecipe = p
             report.recipe = AutoRecipe.apply(to: &p, image: Develop.geometry(small, p), style: AppSettings.shared.editStyle)

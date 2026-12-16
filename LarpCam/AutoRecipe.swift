@@ -1,134 +1,225 @@
 import Vision
 import CoreImage
 
-/// Ein-Klick-Bearbeitung: erkennt das Motiv mit Apples Szenen-Klassifikation (über 1.000 Kategorien)
-/// und wählt Look, Licht und Farbe nach bewährten Regeln der Bildbearbeitung.
-/// Schwarzweiß etwa für Architektur und Straße mit wenig Farbe, Farbe dort, wo sie Information trägt
-/// (Landschaft, Essen, Blumen).
+/// Der Entwickler: liest das Foto wie ein Laborant und entscheidet in drei Schritten.
+///
+/// 1. Grundkorrektur. Belichtung auf eine Mitte, die zur Tonart der Szene passt (dunkle Szenen bleiben dunkel),
+///    Lichter werden dabei geschützt. Weißabgleich nach der Grauwelt-Annahme in den Mitteltönen, aber nur zum Teil,
+///    damit Kunstlicht und Abendlicht ihre Stimmung behalten. Schwarz- und Weißpunkt aus dem Histogramm.
+/// 2. Farbe oder Schwarzweiß. Gemessen wird die Farbigkeit nach Hasler und Süsstrunk (2003) auf dem
+///    neutralisierten Bild: ein gelber Farbstich ist keine Farbe des Motivs. Wenig echte Farbe plus kräftige
+///    Tonwerte, Licht und Schatten, Linien oder Struktur ergeben Schwarzweiß. Gesichter, Essen, Blumen,
+///    Sonnenuntergänge und Wasser leben von ihrer Farbe und bleiben farbig.
+/// 3. Look nach Motiv und Licht, immer zurückhaltend.
 enum AutoRecipe {
     struct Result: Equatable {
         var name: String
         var reason: String
     }
 
-    private struct Rule {
-        let name: String
-        let why: String
-        let keys: [String]
-        let apply: (inout EditParams, Double) -> Void
+    struct Stats {
+        var p1 = 0.0, p5 = 0.0, p50 = 0.5, p95 = 1.0, p99 = 1.0
+        var clipped = 0.0
+        var gains = (r: 1.0, g: 1.0, b: 1.0)
+        /// Farbstich in Prozent Abweichung der Kanäle
+        var cast = 0.0
+        /// Farbigkeit nach Hasler und Süsstrunk, auf dem neutralisierten Bild, 0…~120
+        var colorfulness = 0.0
+        /// Anteil warmer Pixel (Rot bis Gelb), etwa für Sonnenuntergang
+        var warmShare = 0.0
+        var greenShare = 0.0
+        var blueShare = 0.0
+        var range: Double { p95 - p5 }
     }
 
     static func classify(_ image: CIImage) -> [(String, Float)] {
         let req = VNClassifyImageRequest()
         try? VNImageRequestHandler(ciImage: image, options: [:]).perform([req])
-        return (req.results ?? []).filter { $0.confidence > 0.15 }.map { ($0.identifier, $0.confidence) }
+        return (req.results ?? []).filter { $0.confidence > 0.12 }.map { ($0.identifier, $0.confidence) }
     }
 
-    /// Farbigkeit und Kontrast des Bildes, 0 bis 1
-    static func stats(_ image: CIImage) -> (colorfulness: Double, contrast: Double, mean: Double) {
-        let n = 32
+    static func faceShare(_ image: CIImage) -> Double {
+        let req = VNDetectFaceRectanglesRequest()
+        try? VNImageRequestHandler(ciImage: image, options: [:]).perform([req])
+        return (req.results ?? []).map { Double($0.boundingBox.width * $0.boundingBox.height) }.reduce(0, +)
+    }
+
+    static func measure(_ image: CIImage) -> Stats {
+        let n = 64
         let e = image.extent
-        guard e.width > 0 else { return (0.3, 0.3, 0.5) }
+        guard e.width > 0 else { return Stats() }
         let small = Composer.origin(image).transformed(by: CGAffineTransform(scaleX: CGFloat(n) / e.width, y: CGFloat(n) / e.height))
         var px = [UInt8](repeating: 0, count: n * n * 4)
-        Composer.ctx.render(small, toBitmap: &px, rowBytes: n * 4, bounds: CGRect(x: 0, y: 0, width: n, height: n), format: .RGBA8, colorSpace: nil)
-        var sat = 0.0, lum: [Double] = []
+        Composer.ctx.render(small, toBitmap: &px, rowBytes: n * 4, bounds: CGRect(x: 0, y: 0, width: n, height: n),
+                            format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.sRGB))
+        var st = Stats()
+        var lum: [Double] = []
+        lum.reserveCapacity(n * n)
+        var sr = 0.0, sg = 0.0, sb = 0.0, cnt = 0.0
+        var rgb: [(Double, Double, Double)] = []
         for i in 0..<(n * n) {
             let r = Double(px[i * 4]) / 255, g = Double(px[i * 4 + 1]) / 255, b = Double(px[i * 4 + 2]) / 255
+            let l = 0.2126 * r + 0.7152 * g + 0.0722 * b
+            lum.append(l)
+            rgb.append((r, g, b))
+            if max(r, g, b) > 0.98 { st.clipped += 1 }
+            // Grauwelt nur in Mitteltönen, ohne ausgefressene oder sehr satte Pixel
             let mx = max(r, g, b), mn = min(r, g, b)
-            sat += mx > 0 ? (mx - mn) / mx : 0
-            lum.append(0.299 * r + 0.587 * g + 0.114 * b)
+            if l > 0.12 && l < 0.9 && (mx - mn) < 0.45 {
+                let lr = pow(r, 2.2), lg = pow(g, 2.2), lb = pow(b, 2.2)
+                sr += lr; sg += lg; sb += lb; cnt += 1
+            }
         }
-        let mean = lum.reduce(0, +) / Double(lum.count)
-        let sd = sqrt(lum.map { ($0 - mean) * ($0 - mean) }.reduce(0, +) / Double(lum.count))
-        return (sat / Double(n * n), min(1, sd * 3.5), mean)
+        st.clipped /= Double(n * n)
+        let sorted = lum.sorted()
+        func q(_ f: Double) -> Double { sorted[min(sorted.count - 1, Int(f * Double(sorted.count)))] }
+        st.p1 = q(0.01); st.p5 = q(0.05); st.p50 = q(0.5); st.p95 = q(0.95); st.p99 = q(0.99)
+        if cnt > 40 {
+            let avg = (sr + sg + sb) / 3
+            st.gains = (avg / max(sr, 1e-4), avg / max(sg, 1e-4), avg / max(sb, 1e-4))
+            st.cast = max(abs(st.gains.r - 1), abs(st.gains.b - 1), abs(st.gains.g - 1))
+        }
+        // Farbigkeit auf dem neutralisierten Bild
+        var rgs: [Double] = [], ybs: [Double] = []
+        var warm = 0.0, green = 0.0, blue = 0.0
+        for (r0, g0, b0) in rgb {
+            let r = min(1, pow(pow(r0, 2.2) * st.gains.r, 1 / 2.2)) * 255
+            let g = min(1, pow(pow(g0, 2.2) * st.gains.g, 1 / 2.2)) * 255
+            let b = min(1, pow(pow(b0, 2.2) * st.gains.b, 1 / 2.2)) * 255
+            rgs.append(r - g)
+            ybs.append(0.5 * (r + g) - b)
+            let (h, s, l) = ColorEngine.rgbToHSL(r / 255, g / 255, b / 255)
+            guard s > 0.25, l > 0.1, l < 0.92 else { continue }
+            if h < 50 || h > 330 { warm += 1 } else if h < 160 { green += 1 } else if h < 260 { blue += 1 }
+        }
+        func ms(_ a: [Double]) -> (Double, Double) {
+            let m = a.reduce(0, +) / Double(a.count)
+            return (m, (a.map { ($0 - m) * ($0 - m) }.reduce(0, +) / Double(a.count)).squareRoot())
+        }
+        let (mrg, srg) = ms(rgs), (myb, syb) = ms(ybs)
+        st.colorfulness = (srg * srg + syb * syb).squareRoot() + 0.3 * (mrg * mrg + myb * myb).squareRoot()
+        let total = Double(n * n)
+        st.warmShare = warm / total; st.greenShare = green / total; st.blueShare = blue / total
+        return st
     }
 
-    private static let rules: [Rule] = [
-        Rule(name: "Nacht", why: "Nachtszene: Schatten aufhellen, Lichter schützen, Korn wie bei hochempfindlichem Film", keys: ["night", "night_sky", "fireworks", "concert", "nightclub"]) { p, k in
-            p.apply(.night); p.shadows = 0.25 * k; p.highlights = -0.2 * k
-        },
-        Rule(name: "Sonnenuntergang", why: "Sonnenuntergang: wärmer, Farben kräftiger, Himmel nicht ausbrennen lassen", keys: ["sunset_sunrise", "sunset", "sunrise", "dusk"]) { p, k in
-            p.apply(.warm); p.temperature = 0.12 * k; p.vibrance = 0.2 * k; p.highlights = -0.3 * k
-        },
-        Rule(name: "Porträt", why: "Porträt: warme Hauttöne, weiche Lichter, Orange etwas zurück", keys: ["people", "portrait", "adult", "child", "baby", "selfie", "face", "teen", "wedding"]) { p, k in
-            p.apply(.warm); p.lookAmount = 0.7; p.highlights = -0.2 * k; p.shadows = 0.1 * k; p.vibrance = 0.05 * k
-            p.saturation[ColorBand.orange.rawValue] = -0.08 * k
-        },
-        Rule(name: "Essen", why: "Essen: warm, hell und satte Farben, damit es appetitlich wirkt", keys: ["food", "dessert", "drink", "meal", "baked_goods", "fruit", "coffee", "cake"]) { p, k in
-            p.apply(.warm); p.lookAmount = 0.6; p.exposure = 0.08 * k; p.vibrance = 0.3 * k; p.highlights = -0.1 * k
-        },
-        Rule(name: "Blumen und Pflanzen", why: "Pflanzen: klarer Look, Farben und Grün kräftiger", keys: ["flower", "plant", "garden", "tree", "foliage", "leaf"]) { p, k in
-            p.apply(.clear); p.vibrance = 0.3 * k; p.saturation[ColorBand.green.rawValue] = 0.1 * k
-        },
-        Rule(name: "Strand und Wasser", why: "Wasser und Strand: heller, etwas kühler, klare Farben", keys: ["beach", "ocean", "sea", "lake", "water", "waterways", "pool", "snow", "ice"]) { p, k in
-            p.apply(.clear); p.exposure = 0.08 * k; p.vibrance = 0.2 * k; p.temperature = -0.05 * k
-        },
-        Rule(name: "Landschaft", why: "Landschaft: Himmel zurückholen, Schatten öffnen, mehr Farbe", keys: ["landscape", "mountain", "sky", "field", "forest", "hill", "desert", "canyon", "cloudy", "outdoor"]) { p, k in
-            p.apply(.clear); p.vibrance = 0.25 * k; p.highlights = -0.35 * k; p.shadows = 0.2 * k; p.contrast = 0.1 * k
-        },
-        Rule(name: "Architektur", why: "Architektur mit Farbe: Kino-Look mit mehr Kontrast", keys: ["building", "architecture", "structure", "cityscape", "skyscraper", "bridge", "church", "street", "road", "tower"]) { p, k in
-            p.apply(.cine); p.contrast = 0.12 * k; p.vignette = 0.15
-        },
-        Rule(name: "Fahrzeug", why: "Fahrzeug: Kino-Look, Kontrast und dunkle Ränder", keys: ["car", "vehicle", "automobile", "motorcycle", "sports_car"]) { p, k in
-            p.apply(.cine); p.contrast = 0.15 * k; p.highlights = -0.15 * k; p.vignette = 0.2
-        },
-        Rule(name: "Tier", why: "Tier: warm, Fell und Augen klar", keys: ["animal", "dog", "cat", "bird", "pet", "horse", "mammal"]) { p, k in
-            p.apply(.warm); p.lookAmount = 0.6; p.vibrance = 0.15 * k; p.shadows = 0.1 * k
-        },
-        Rule(name: "Innenraum", why: "Innenraum: heller, Schatten öffnen, leicht wärmer", keys: ["interior_room", "room", "living_room", "kitchen", "bedroom", "indoor", "furniture"]) { p, k in
-            p.apply(.natural); p.exposure = 0.12 * k; p.shadows = 0.25 * k; p.temperature = 0.04 * k; p.vibrance = 0.1 * k
-        }
-    ]
+    /// Grundkorrektur aus den Messwerten. `lowKey` hält dunkle Szenen dunkel.
+    static func base(_ st: Stats, lowKey: Bool, mono: Bool) -> DevBase {
+        var d = DevBase()
+        // Belichtung: Mitte auf das Ziel, in linearem Licht gerechnet, nur zu 70 % angewendet
+        let target = lowKey ? 0.3 : 0.46
+        let lin = { (v: Double) in pow(max(v, 0.004), 2.2) }
+        var ev = log2(lin(target) / lin(st.p50)) * 0.7
+        // Lichter schützen: das 99. Perzentil darf nicht über 0,97 wandern
+        let roomUp = log2(lin(0.97) / lin(max(st.p99, 0.05)))
+        if ev > 0 { ev = min(ev, max(0, roomUp)) }
+        ev = max(-0.7, min(0.9, ev))
+        d.exposure = (ev / 2 * 100).rounded() / 100
+        let k = pow(2, ev / 2.2)
+        if st.clipped > 0.02 { d.highlights = -min(0.35, st.clipped * 4) }
+        if st.p5 * k < 0.04 && !lowKey && !mono { d.shadows = 0.12 }
 
-    /// Wählt das Rezept und schreibt es in die Bearbeitung. Geometrie bleibt unverändert.
+        // Weißabgleich: 60 % der Korrektur (Farbe 100 %, bei Schwarzweiß egal)
+        let amt = mono ? 1.0 : (st.cast > 0.35 ? 0.55 : 0.65)
+        let R = pow(st.gains.r / st.gains.b, amt)
+        d.temperature = max(-0.6, min(0.6, (R - 1) / (0.12 * (R + 1))))
+        let gg = pow(st.gains.g / ((st.gains.r + st.gains.b) / 2), amt)
+        d.tint = max(-0.4, min(0.4, (1 - gg) / 0.08 * 0.5))
+
+        // Schwarz- und Weißpunkt nach der Belichtung
+        d.black = min(0.12, max(0, st.p1 * k - 0.01))
+        d.white = max(0.75, min(1, st.p99 * k + 0.02))
+        return d
+    }
+
+    private static func has(_ labels: [(String, Float)], _ keys: [String], min: Float = 0.2) -> Bool {
+        labels.contains { l in l.1 >= min && keys.contains { l.0.contains($0) } }
+    }
+
+    /// Wählt Grundkorrektur und Look und schreibt beides in die Bearbeitung. Geometrie bleibt unverändert.
     static func apply(to p: inout EditParams, image: CIImage, style: EditStyle) -> Result {
         let labels = classify(image)
-        let st = stats(image)
-        let k: Double = style == .natural ? 0.6 : 1.0
+        let st = measure(image)
+        let faces = faceShare(image)
+
+        let night = has(labels, ["night", "fireworks", "concert", "nightclub", "neon"]) || (st.p50 < 0.14 && st.p95 > 0.5)
+        let sunset = has(labels, ["sunset", "sunrise", "dusk", "sun"]) || (st.warmShare > 0.25 && st.p95 > 0.7 && !has(labels, ["interior", "room", "indoor"]))
+        let food = has(labels, ["food", "dessert", "drink", "meal", "baked", "fruit", "coffee", "cake", "pizza", "sushi"])
+        let flowers = has(labels, ["flower", "blossom", "garden"])
+        let plants = has(labels, ["plant", "tree", "foliage", "leaf", "forest", "grass"])
+        let water = has(labels, ["beach", "ocean", "sea", "lake", "water", "pool", "snow", "sky", "cloud"])
+        let people = faces > 0.01 || has(labels, ["people", "portrait", "adult", "child", "baby", "selfie", "face"], min: 0.35)
+        let animal = has(labels, ["animal", "dog", "cat", "bird", "pet", "horse"])
+        let lines = has(labels, ["building", "architecture", "structure", "cityscape", "skyscraper", "bridge", "street", "road",
+                                 "tower", "stairs", "lamp", "light", "ceiling", "interior", "room", "indoor", "window", "shadow"], min: 0.15)
+
+        // Farbe oder Schwarzweiß
+        let colourMatters = food || flowers || sunset || (people && faces > 0.03) || (st.colorfulness > 38)
+        let strongTones = st.range > 0.5 || (st.p99 > 0.9 && st.p5 < 0.12)
+        let mixedLight = st.cast > 0.3
+        var mono = false
+        if !colourMatters {
+            if st.colorfulness < 16 && strongTones { mono = true }
+            if st.colorfulness < 24 && strongTones && (lines || mixedLight) { mono = true }
+            if night && st.colorfulness < 20 { mono = true }
+        }
+        if style == .vivid && st.colorfulness > 12 { mono = false }
+
+        let lowKey = (night || (mono && st.p50 < 0.3)) && st.p95 > 0.45
+        var d = base(st, lowKey: lowKey, mono: mono)
+
+        let look: String
+        let why: String
+        if mono {
+            if st.range > 0.62 || night {
+                look = "Mono"; why = "Kaum echte Farbe, starkes Licht und Schatten: Schwarzweiß mit Kontrast"
+            } else if st.range < 0.4 {
+                look = "Silber"; why = "Wenig Farbe, weiche Tonwerte: sanftes Schwarzweiß"
+            } else {
+                look = "Mono"; why = "Formen und Linien tragen das Bild: Schwarzweiß"
+            }
+        } else if night {
+            look = "Nacht"; why = "Nachtlicht: Lichter schützen, Schatten bleiben dunkel"
+        } else if sunset {
+            look = "Honig"; why = "Abendlicht: warm lassen, Lichter weich"
+        } else if food {
+            look = st.p50 < 0.4 ? "Honig" : "Album"; why = "Essen: warm und hell, Farben appetitlich"
+            d.exposure += 0.04
+        } else if people {
+            look = "Album"; why = "Menschen: weiche Lichter, natürliche Haut"
+        } else if flowers || plants {
+            look = st.range < 0.45 ? "Terra" : "Klar"; why = "Pflanzen: klare, ehrliche Farben"
+        } else if water {
+            look = st.colorfulness > 30 ? "Hafen" : "Klar"; why = "Wasser und Himmel: kühl und klar"
+        } else if animal {
+            look = "Album"; why = "Tier: warm und ruhig"
+        } else if lines && st.colorfulness > 24 {
+            look = "Kino"; why = "Stadt und Räume mit Farbe: leichte Kinofarben"
+        } else if st.range < 0.38 {
+            look = "Archiv"; why = "Flaches Licht: matter Film-Look statt erzwungenem Kontrast"
+        } else {
+            look = "Natur"; why = "Ausgeglichene Szene: natürlich entwickelt"
+        }
 
         // Licht und Farbe zurücksetzen, Geometrie behalten
-        var base = EditParams()
-        base.aspect = p.aspect; base.crop = p.crop; base.straighten = p.straighten
-        base.keystone = p.keystone; base.fov = p.fov; base.zoomFactor = p.zoomFactor
-        base.auto = p.auto; base.info = p.info; base.frame = p.frame; base.dateStamp = p.dateStamp
-
-        var best: (Rule, Float)?
-        for r in rules {
-            let score = labels.filter { l in r.keys.contains { l.0.contains($0) } }.map { $0.1 }.max() ?? 0
-            if score > (best?.1 ?? 0.2) { best = (r, score) }
-        }
-
-        var result: Result
-        // Wenig Farbe und viel Kontrast trägt in Schwarzweiß besser, vor allem bei Linien und Formen
-        let monoCandidate = st.colorfulness < 0.16 && st.contrast > 0.45
-        let lines = ["Architektur", "Fahrzeug", "Porträt"].contains(best?.0.name ?? "")
-        if monoCandidate && (lines || best == nil) {
-            base.apply(.silver)
-            base.contrast = 0.15 * k
-            base.vignette = 0.12
-            result = Result(name: "Schwarzweiß", reason: "Wenig Farbe, viel Kontrast: Schwarzweiß betont Linien und Licht")
-        } else if let b = best {
-            b.0.apply(&base, k)
-            result = Result(name: b.0.name, reason: b.0.why)
-        } else {
-            base.apply(.natural)
-            base.vibrance = 0.12 * k
-            if st.mean < 0.35 { base.exposure = 0.1 * k; base.shadows = 0.15 * k }
-            result = Result(name: "Allgemein", reason: "Kein eindeutiges Motiv: natürliche Korrektur, etwas mehr Farbe")
-        }
-
+        var out = EditParams()
+        out.aspect = p.aspect; out.crop = p.crop; out.straighten = p.straighten
+        out.keystone = p.keystone; out.fov = p.fov; out.zoomFactor = p.zoomFactor
+        out.info = p.info; out.frame = p.frame; out.dateStamp = p.dateStamp; out.caption = p.caption
+        out.dev = d
+        var recipe = LookRecipe.named(look) ?? LookRecipe.all[0]
         switch style {
         case .natural:
-            base.grain *= 0.4; base.halation *= 0.4; base.vignette *= 0.6; base.fade *= 0.5
-            base.lookAmount = min(base.lookAmount, 0.6)
+            recipe.grain *= 0.5; recipe.halation *= 0.5; recipe.vignette *= 0.5
         case .vivid:
-            base.grain = 0; base.halation *= 0.5; base.fade = 0
-            base.vibrance += 0.1
+            recipe.vibrance += 0.08; recipe.grain = 0
         case .film:
-            base.grain = max(base.grain, 0.15); base.halation = max(base.halation, 0.12)
+            recipe.grain = max(recipe.grain, 0.12)
         }
-        p = base
-        return result
+        recipe.apply(to: &out)
+        let frame = AppSettings.shared.developFrame
+        if let f = FrameStyle(rawValue: frame), p.frame == .plain { out.frame = f }
+        p = out
+        return Result(name: look, reason: why)
     }
 }
