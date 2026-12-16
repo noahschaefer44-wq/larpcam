@@ -4,6 +4,7 @@ import AVFoundation
 struct CameraScreen: View {
     @StateObject private var cam = CameraModel()
     @ObservedObject private var settings = AppSettings.shared
+    @AppStorage("devMode") private var devMode = false
     @State private var showSettings = false
     @ObservedObject private var library = LibraryStore.shared
     @State private var showControls = false
@@ -618,6 +619,15 @@ struct CameraScreen: View {
                                 fps: settings.dimUI ? 30 : 60)
             } else {
                 Color.black
+            }
+
+            if devMode {
+                DevScanOverlay()
+                    .frame(width: size.width, height: size.height)
+                DevHUD(score: cam.liveScore, subject: cam.subject)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .padding(.top, 44)
+                    .padding(.leading, 6)
             }
 
             if let first = cam.doubleFirst {

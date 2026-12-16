@@ -324,6 +324,8 @@ struct SettingsScreen: View {
                     Toggle("Akku sparen (30 Bilder pro Sekunde)", isOn: $s.dimUI)
                 }
 
+                DevSection()
+
                 Section {
                     Button("Lizenzen und Quellen") { licenses = true }
                     Button("Einrichtung erneut starten") {

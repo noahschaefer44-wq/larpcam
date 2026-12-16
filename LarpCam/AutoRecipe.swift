@@ -224,10 +224,27 @@ enum AutoRecipe {
         case .film:
             recipe.grain = max(recipe.grain, 0.12)
         }
+        // Gelernt: hat der Nutzer diesen Look oft gegen einen anderen getauscht, den nehmen
+        if let pref = DevLog.preferred(instead: recipe.name), var alt = LookRecipe.named(pref) {
+            alt.grain = min(alt.grain, recipe.grain + 0.05)
+            recipe = alt
+        }
         recipe.apply(to: &out)
+        out.autoLook = recipe.name
+        out.autoLabels = labels.prefix(3).map { $0.0 }
+        if DevLog.enabled {
+            var rec = DevLog.DevelopRecord()
+            rec.labels = labels.prefix(6).map { "\($0.0) \(String(format: "%.2f", $0.1))" }
+            rec.faces = faces
+            rec.colorfulness = st.colorfulness; rec.cast = st.cast; rec.p1 = st.p1; rec.p50 = st.p50; rec.p99 = st.p99
+            rec.range = st.range; rec.clipped = st.clipped
+            rec.look = recipe.name; rec.reason = why
+            rec.exposure = d.exposure; rec.temperature = d.temperature; rec.tint = d.tint; rec.black = d.black; rec.white = d.white
+            DevLog.shared.develop(rec)
+        }
         let frame = AppSettings.shared.developFrame
         if let f = FrameStyle(rawValue: frame), p.frame == .plain { out.frame = f }
         p = out
-        return Result(name: look, reason: why)
+        return Result(name: recipe.name, reason: why)
     }
 }

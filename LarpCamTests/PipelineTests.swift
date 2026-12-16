@@ -389,3 +389,16 @@ final class DevelopGalleryTests: XCTestCase {
         }
     }
 }
+
+final class DevModeTests: XCTestCase {
+    func testSelfTestAndExport() async throws {
+        UserDefaults.standard.set(true, forKey: "devMode")
+        let lines = await DevSelfTest.run()
+        for l in lines { print("SELF \(l.ok ? "ok  " : "FEHL") \(l.name): \(l.detail)") }
+        XCTAssertFalse(lines.isEmpty)
+        DevLog.shared.log("test", "Eintrag")
+        let zip = DevExport.make(selfTest: lines)
+        XCTAssertNotNil(zip, "Diagnose-ZIP wurde nicht erstellt")
+        if let z = zip { print("SELF zip \((try? FileManager.default.attributesOfItem(atPath: z.path)[.size]) ?? 0) Bytes") }
+    }
+}

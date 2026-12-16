@@ -133,6 +133,9 @@ struct EditParams: Codable, Equatable {
     var recipe: String?
     /// Grundkorrektur des Entwicklers (Belichtung, Weißabgleich, Tonwerte), auf der alle Looks aufbauen
     var dev: DevBase?
+    /// Look, den die Automatik gewählt hat (zum Lernen, welcher stattdessen behalten wird)
+    var autoLook: String?
+    var autoLabels: [String]?
 
     /// Setzt einen Look als Startpunkt, alle Werte bleiben danach einstellbar
     mutating func apply(_ l: FilmLook) {

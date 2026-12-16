@@ -17,6 +17,8 @@ struct AutoReport: Equatable {
 /// automatische Licht- und Farbkorrektur nur, wenn sie das Bild besser macht
 enum AutoEdit {
     static func analyze(_ source: CIImage, _ start: EditParams) async -> (EditParams, AutoReport) {
+        let t0 = CACurrentMediaTime()
+        defer { DevLog.shared.log("edit", "Analyse fertig in \(Int((CACurrentMediaTime() - t0) * 1000)) ms") }
         var p = start
         var report = AutoReport()
         let small = Composer.downscaled(Composer.origin(source), maxSide: 1024)
@@ -56,6 +58,7 @@ enum AutoEdit {
             }
             if best != Composer.full && bestScore < fullScore + 0.25 { best = Composer.full }
             p.crop = best
+            DevLog.shared.log("crop", "\(cands.count) Ausschnitte, voll \(String(format: "%.2f", fullScore)), bester \(String(format: "%.2f", bestScore)), gewählt \(best == Composer.full ? "ganzes Bild" : "\(best)")")
         }
         report.tried = cands.count
         report.before = await Aesthetics.score(Develop.geometry(small, start))

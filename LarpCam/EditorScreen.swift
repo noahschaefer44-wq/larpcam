@@ -337,6 +337,18 @@ final class EditorModel: ObservableObject {
     }
 
     func saveEdit() {
+        if let auto = params.autoLook {
+            let kept = params.recipe ?? (params.lut.map { "LUT " + $0 } ?? params.look.rawValue)
+            var moved: [String] = []
+            if let d = params.dev {
+                if abs(params.exposure - d.exposure) > 0.02 { moved.append("Belichtung") }
+                if params.highlights != d.highlights { moved.append("Lichter") }
+                if params.shadows != d.shadows { moved.append("Schatten") }
+            }
+            if params.contrast != 0 { moved.append("Kontrast") }
+            if params.crop != aiCrop { moved.append("Zuschnitt") }
+            DevLog.shared.recordChoice(DevLog.Choice(labels: params.autoLabels ?? [], auto: auto, kept: kept, changedSliders: moved))
+        }
         item.params = params
         let thumb = preview?.cgImage
         store.update(item, thumb: thumb)

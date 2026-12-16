@@ -171,6 +171,15 @@ enum SceneAnalyzer {
             out.append(SceneInfo(kind: .person, box: p, point: CGPoint(x: p.midX, y: p.minY + p.height * 0.18),
                                  gaze: 0, joints: [], heat: heat, symmetry: symmetry))
         }
+        // Genaue Objektumrisse aus Apples Vordergrund-Masken (iOS 17): pro Instanz die Box aus der Maske
+        if #available(iOS 17.0, *) {
+            for b in foregroundBoxes(image) where area(b) > 0.004 && area(b) < 0.85 {
+                if out.contains(where: { iou($0.box, b) > 0.45 }) { continue }
+                out.append(SceneInfo(kind: .object, box: b, point: CGPoint(x: b.midX, y: b.midY),
+                                     gaze: 0, joints: [], heat: heat, symmetry: symmetry))
+                if out.count >= 4 { break }
+            }
+        }
         let objs = (objectness.results?.first?.salientObjects ?? []) + (attention.results?.first?.salientObjects ?? [])
         let ranked = objs.sorted { CGFloat($0.confidence) * sqrt(area($0.boundingBox)) > CGFloat($1.confidence) * sqrt(area($1.boundingBox)) }
         for o in ranked {
@@ -182,6 +191,36 @@ enum SceneAnalyzer {
             if out.count >= 5 { break }
         }
         return out
+    }
+
+    /// Boxen der Vordergrund-Instanzen, oben links normalisiert, größte zuerst
+    @available(iOS 17.0, *)
+    static func foregroundBoxes(_ image: CIImage) -> [CGRect] {
+        let req = VNGenerateForegroundInstanceMaskRequest()
+        guard (try? VNImageRequestHandler(ciImage: image, options: [:]).perform([req])) != nil,
+              let obs = req.results?.first else { return [] }
+        let pb = obs.instanceMask
+        CVPixelBufferLockBaseAddress(pb, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(pb, .readOnly) }
+        guard let base = CVPixelBufferGetBaseAddress(pb) else { return [] }
+        let w = CVPixelBufferGetWidth(pb), h = CVPixelBufferGetHeight(pb), row = CVPixelBufferGetBytesPerRow(pb)
+        let p = base.assumingMemoryBound(to: UInt8.self)
+        var minX = [Int: Int](), minY = [Int: Int](), maxX = [Int: Int](), maxY = [Int: Int](), count = [Int: Int]()
+        for y in 0..<h {
+            for x in 0..<w {
+                let v = Int(p[y * row + x])
+                guard v > 0 else { continue }
+                minX[v] = min(minX[v] ?? x, x); maxX[v] = max(maxX[v] ?? x, x)
+                minY[v] = min(minY[v] ?? y, y); maxY[v] = max(maxY[v] ?? y, y)
+                count[v, default: 0] += 1
+            }
+        }
+        // Vision-Maske hat den Ursprung oben links
+        return count.keys.sorted { count[$0]! > count[$1]! }.compactMap { k in
+            guard let x0 = minX[k], let x1 = maxX[k], let y0 = minY[k], let y1 = maxY[k] else { return nil }
+            return CGRect(x: CGFloat(x0) / CGFloat(w), y: CGFloat(y0) / CGFloat(h),
+                          width: CGFloat(x1 - x0 + 1) / CGFloat(w), height: CGFloat(y1 - y0 + 1) / CGFloat(h))
+        }
     }
 
     /// Spiegelsymmetrie links/rechts auf einem 24 × 24 Helligkeitsraster

@@ -169,6 +169,7 @@ final class CameraModel: NSObject, ObservableObject {
     private let sequence = VNSequenceRequestHandler()
     private var tracker: VNTrackObjectRequest?
     private var lastScanFrame: CFTimeInterval = 0
+    private var scanStarted: CFTimeInterval = 0
     /// Rahmen relativ zum verfolgten Motiv: Versatz und Größe in Motiv-Einheiten
     private var frameRel = CGRect(x: 0, y: 0, width: 1, height: 1)
     /// Ziel wurde über die Führung erreicht (nicht schon beim Scan): nur dann automatisch auslösen
@@ -454,7 +455,8 @@ final class CameraModel: NSObject, ObservableObject {
         userFrame = nil
         guide = .scanning
         weakScene = false
-        analysisQ.async { self.scanRequested = true; self.guideState = .scanning }
+        analysisQ.async { self.scanRequested = true; self.guideState = .scanning; self.scanStarted = CACurrentMediaTime() }
+        DevLog.shared.log("scan", "gestartet")
     }
 
     /// Anzeige: Kreis in der Bildmitte, Pfeil zur Mitte des Rahmens
@@ -650,6 +652,7 @@ final class CameraModel: NSObject, ObservableObject {
                 reachedSince = nil
                 autoShot = 0
                 cooldownUntil = Date().addingTimeInterval(2.5)
+                DevLog.shared.log("capture", "automatisch: Ziel erreicht und ruhig")
                 capture()
             }
         } else {
@@ -755,6 +758,7 @@ final class CameraModel: NSObject, ObservableObject {
 
     private func analyze(_ pb: CVPixelBuffer) {
         let now = CACurrentMediaTime()
+        defer { DevLog.shared.analysis(ms: (CACurrentMediaTime() - now) * 1000) }
         let dt = min(0.5, now - lastAnalysis)
         lastAnalysis = now
 
@@ -866,6 +870,7 @@ final class CameraModel: NSObject, ObservableObject {
         let currentFrame = frameRect
         let d = device
         let earnedNow = earnedReach
+        DevLog.shared.setLive(guide: "\(state)")
         DispatchQueue.main.async {
             self.earnedMain = earnedNow
             if self.guide != .scanning || state == .weak || state == .guiding || state == .reached {
@@ -900,7 +905,9 @@ final class CameraModel: NSObject, ObservableObject {
                 lastScore = now
                 scoring = true
                 Task {
+                    let t0 = CACurrentMediaTime()
                     let r = await Aesthetics.evaluate(cg)
+                    DevLog.shared.setLive(scoreMS: (CACurrentMediaTime() - t0) * 1000)
                     await MainActor.run { self.liveScore = r?.score }
                     self.analysisQ.async { self.scoring = false }
                 }
@@ -939,6 +946,7 @@ final class CameraModel: NSObject, ObservableObject {
         }
         cands = Array(cands.sorted { $0.1 > $1.1 }.prefix(12))
 
+        var devCands: [DevLog.ScanCandidate] = []
         var best: (CGRect, Float, Bool)?
         if let top = cands.first?.1 {
             for (c, rule, person) in cands {
@@ -947,6 +955,7 @@ final class CameraModel: NSObject, ObservableObject {
                       let r = Aesthetics.evaluateSync(cg) else { continue }
                 var total = r.score + Float(max(-2, rule - top)) * 0.15
                 if let n = near, SceneAnalyzer.iou(n, c) > 0.3 { total += 0.15 }
+                devCands.append(DevLog.ScanCandidate(x: c.minX, y: c.minY, w: c.width, h: c.height, rule: Double(rule), score: Double(total)))
                 if best == nil || total > best!.1 { best = (c, total, person) }
             }
         }
@@ -962,6 +971,18 @@ final class CameraModel: NSObject, ObservableObject {
             frame = b.0
         } else {
             state = .reached
+        }
+
+        if DevLog.enabled {
+            var rec = DevLog.ScanRecord()
+            rec.ms = (CACurrentMediaTime() - scanStarted) * 1000
+            rec.frames = frames.count
+            rec.subjects = subjects.map { [$0.box.minX, $0.box.minY, $0.box.width, $0.box.height, $0.kind == .object ? 0 : ($0.kind == .person ? 1 : 2)].map { Double($0) } }
+            rec.candidates = devCands
+            rec.fullScore = fullScore.map { Double($0.score) }
+            rec.chosen = frame.map { [$0.minX, $0.minY, $0.width, $0.height].map { Double($0) } }
+            rec.state = "\(state)"
+            DevLog.shared.scan(rec, image: small)
         }
 
         guideState = state
@@ -1013,7 +1034,9 @@ final class CameraModel: NSObject, ObservableObject {
     private func track(_ pb: CVPixelBuffer) -> CGRect? {
         guard let req = tracker else { return nil }
         do { try sequence.perform([req], on: pb, orientation: .up) } catch { tracker = nil; return nil }
+        DevLog.shared.setLive(tracker: .some((req.results?.first as? VNDetectedObjectObservation).map { Double($0.confidence) }))
         guard let obs = req.results?.first as? VNDetectedObjectObservation, obs.confidence > 0.25 else {
+            DevLog.shared.log("track", "Motiv verloren")
             tracker = nil
             return nil
         }
@@ -1037,6 +1060,7 @@ extension CameraModel: AVCaptureVideoDataOutputSampleBufferDelegate, AVCaptureAu
             return
         }
         guard let pb = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+        DevLog.shared.previewFrame()
         // Der Sucher bekommt jeden Frame, die KI höchstens 12 pro Sekunde
         let frameImage = CIImage(cvPixelBuffer: pb)
         if videoActive {
@@ -1418,6 +1442,7 @@ extension CameraModel {
             let sreq = VNClassifyImageRequest()
             try? VNImageRequestHandler(ciImage: crop, orientation: .up).perform([sreq])
             let name = SubjectNames.best(sreq.results ?? [])
+            DevLog.shared.setLive(labels: (sreq.results ?? []).prefix(3).map { "\($0.identifier) \(String(format: "%.2f", $0.confidence))" }.joined(separator: ", "))
             DispatchQueue.main.async { if name != nil || self.plan == nil { self.subject = name } }
         }
         if (m == .auto || m == .pose), now - lastClassify < 0.01 {
