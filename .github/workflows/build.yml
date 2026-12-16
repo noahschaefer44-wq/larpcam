@@ -63,12 +63,18 @@ jobs:
             -skipPackagePluginValidation \
             CODE_SIGNING_ALLOWED=NO 2>&1 | grep -E "Test Case|error:|XCTAssert|DEV |EDITOR|LOOK|LUT |LAMA|ESRGAN|DEPTH|MASKS|STACK|FUSE|PLANET|PROBE|VIDEO|    in:|    out:|Executed" || true
 
-      - uses: actions/upload-artifact@v5
+      - name: Kontaktbögen in den Zweig looks legen
         if: always()
-        with:
-          name: looks
-          path: /tmp/larpcam-looks
-          if-no-files-found: ignore
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [ -d /tmp/larpcam-looks ] || exit 0
+          cd /tmp/larpcam-looks
+          git init -q -b looks
+          git config user.name "LarpCam CI"; git config user.email "ci@larpcam.invalid"
+          git add -A && git commit -qm "Looks ${{ github.run_number }}"
+          git push -qf "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" looks
 
       - name: Als IPA verpacken
         run: |

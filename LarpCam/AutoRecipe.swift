@@ -113,22 +113,29 @@ enum AutoRecipe {
         // Lichter schützen: das 99. Perzentil darf nicht über 0,97 wandern
         let roomUp = log2(lin(0.97) / lin(max(st.p99, 0.05)))
         if ev > 0 { ev = min(ev, max(0, roomUp)) }
-        ev = max(-0.7, min(0.9, ev))
+        // Helle Szenen (Schnee, weiße Wand) nicht grau machen: abdunkeln nur wenig, außer Lichter brennen aus
+        if ev < 0 { ev = max(ev, st.clipped > 0.03 ? -0.6 : -0.3) }
+        ev = min(0.9, ev)
         d.exposure = (ev / 2 * 100).rounded() / 100
         let k = pow(2, ev / 2.2)
         if st.clipped > 0.02 { d.highlights = -min(0.35, st.clipped * 4) }
         if st.p5 * k < 0.04 && !lowKey && !mono { d.shadows = 0.12 }
 
-        // Weißabgleich: 60 % der Korrektur (Farbe 100 %, bei Schwarzweiß egal)
-        let amt = mono ? 1.0 : (st.cast > 0.35 ? 0.55 : 0.65)
+        // Weißabgleich: Grauwelt stimmt nur bei wenig echter Farbe. Je bunter, desto weniger wird korrigiert,
+        // und ein Rest Stimmung bleibt immer (Kunstlicht darf warm bleiben).
+        let trust = max(0, 1 - st.colorfulness / 60)
+        let amt = mono ? 1.0 : 0.5 * trust
         let R = pow(st.gains.r / st.gains.b, amt)
-        d.temperature = max(-0.6, min(0.6, (R - 1) / (0.12 * (R + 1))))
+        let lim = mono ? 0.6 : 0.3
+        d.temperature = max(-lim, min(lim, (R - 1) / (0.12 * (R + 1))))
         let gg = pow(st.gains.g / ((st.gains.r + st.gains.b) / 2), amt)
-        d.tint = max(-0.4, min(0.4, (1 - gg) / 0.08 * 0.5))
+        d.tint = max(-lim, min(lim, (1 - gg) / 0.08 * 0.5))
 
         // Schwarz- und Weißpunkt nach der Belichtung
-        d.black = min(0.12, max(0, st.p1 * k - 0.01))
-        d.white = max(0.75, min(1, st.p99 * k + 0.02))
+        // nur echte Lücken an den Enden schließen, nie die Belichtung wieder aufheben
+        d.black = min(0.1, max(0, st.p1 * k - 0.015))
+        let top = st.p99 * k
+        d.white = top < 0.88 && ev >= 0 ? max(0.85, top + 0.03) : 1
         return d
     }
 
@@ -142,7 +149,8 @@ enum AutoRecipe {
         let st = measure(image)
         let faces = faceShare(image)
 
-        let night = has(labels, ["night", "fireworks", "concert", "nightclub", "neon"]) || (st.p50 < 0.14 && st.p95 > 0.5)
+        let night = (has(labels, ["night", "fireworks", "concert", "nightclub", "neon"], min: 0.3) && st.p50 < 0.32)
+            || (st.p50 < 0.14 && st.p95 > 0.5)
         let sunset = has(labels, ["sunset", "sunrise", "dusk", "sun"]) || (st.warmShare > 0.25 && st.p95 > 0.7 && !has(labels, ["interior", "room", "indoor"]))
         let food = has(labels, ["food", "dessert", "drink", "meal", "baked", "fruit", "coffee", "cake", "pizza", "sushi"])
         let flowers = has(labels, ["flower", "blossom", "garden"])

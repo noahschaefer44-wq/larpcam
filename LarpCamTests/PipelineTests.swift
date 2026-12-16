@@ -356,7 +356,8 @@ final class DevelopGalleryTests: XCTestCase {
             var p = EditParams()
             let r = AutoRecipe.apply(to: &p, image: img, style: .natural)
             let st = AutoRecipe.measure(img)
-            print("DEV \(n): \(r.name) | \(r.reason) | farbig \(Int(st.colorfulness)) stich \(String(format: "%.2f", st.cast)) p50 \(String(format: "%.2f", st.p50)) range \(String(format: "%.2f", st.range)) ev \(p.dev?.exposure ?? 0) temp \(String(format: "%.2f", p.dev?.temperature ?? 0)) curve \(p.curve)")
+            let labels = AutoRecipe.classify(img).prefix(4).map { "\($0.0) \(String(format: "%.2f", $0.1))" }.joined(separator: ", ")
+            print("DEV \(n): [\(labels)] \(r.name) | \(r.reason) | farbig \(Int(st.colorfulness)) stich \(String(format: "%.2f", st.cast)) p50 \(String(format: "%.2f", st.p50)) range \(String(format: "%.2f", st.range)) ev \(p.dev?.exposure ?? 0) temp \(String(format: "%.2f", p.dev?.temperature ?? 0)) curve \(p.curve)")
 
             var tiles: [(String, CGImage)] = []
             if let cg = Composer.ctx.createCGImage(img, from: img.extent) { tiles.append(("Original", cg)) }
