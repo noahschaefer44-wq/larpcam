@@ -168,7 +168,7 @@ final class CameraModel: NSObject, ObservableObject {
     private var filter = PlanFilter()
     private let sequence = VNSequenceRequestHandler()
     private var tracker: VNTrackObjectRequest?
-    private var frameAspect: CGFloat = 0.75
+    private var guideAspect: CGFloat = 0.75
     private var trackScale: CGFloat = 1
     private var vis = Composer.full
     private var wantedFrame: CGRect??
@@ -778,7 +778,7 @@ final class CameraModel: NSObject, ObservableObject {
                 // Rahmen klebt an der Szene: Mitte und Größe vom Tracker, Seitenverhältnis bleibt das gewählte
                 let vb = toVis(tb)
                 let area = vb.width * vb.height * trackScale
-                let w = (area * frameAspect).squareRoot(), h = (area / frameAspect).squareRoot()
+                let w = (area * guideAspect).squareRoot(), h = (area / guideAspect).squareRoot()
                 let target = CGRect(x: vb.midX - w / 2, y: vb.midY - h / 2, width: w, height: h)
                 if let old = frameRect {
                     // kleine Zitterbewegungen des Trackers ignorieren
@@ -947,7 +947,7 @@ final class CameraModel: NSObject, ObservableObject {
         frameRect = frame
         filter.reset()
         if let f = frame {
-            frameAspect = max(0.2, f.width / max(f.height, 0.01))
+            guideAspect = max(0.2, f.width / max(f.height, 0.01))
             // Der Tracker folgt dem Kern des Ausschnitts, der Rahmen ist etwas größer
             let core = f.insetBy(dx: f.width * 0.15, dy: f.height * 0.15)
             trackScale = (f.width * f.height) / max(core.width * core.height, 0.0001)
