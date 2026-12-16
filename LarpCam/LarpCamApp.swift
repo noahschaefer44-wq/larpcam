@@ -2,7 +2,10 @@ import SwiftUI
 
 @main
 struct LarpCamApp: App {
-    init() { ModelKit.shared.warmUp() }
+    init() {
+        Typo.register()
+        ModelKit.shared.warmUp()
+    }
 
     var body: some Scene {
         WindowGroup {

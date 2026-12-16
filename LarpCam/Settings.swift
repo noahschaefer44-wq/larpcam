@@ -80,6 +80,11 @@ final class AppSettings: ObservableObject {
     @Published var scannedRecipe: String { didSet { d.set(scannedRecipe, forKey: "scannedRecipe") } }
     @Published var challengeDone: String { didSet { d.set(challengeDone, forKey: "challengeDone") } }
     @Published var disposableUsed: Int { didSet { d.set(disposableUsed, forKey: "disposableUsed") } }
+    @Published var captionStyle: CaptionStyle { didSet { d.set(captionStyle.rawValue, forKey: "captionStyle") } }
+    @Published var suggestPoses: Bool { didSet { d.set(suggestPoses, forKey: "suggestPoses") } }
+    @Published var saveScan: Bool { didSet { d.set(saveScan, forKey: "saveScan") } }
+    @Published var alsoPhotos: Bool { didSet { d.set(alsoPhotos, forKey: "alsoPhotos") } }
+    @Published var keepRAW: Bool { didSet { d.set(keepRAW, forKey: "keepRAW") } }
 
     init() {
         d.register(defaults: ["aiMode": "ensemble", "autoScan": true, "autoCapture": false, "autoZoom": false,
@@ -90,7 +95,8 @@ final class AppSettings: ObservableObject {
                               "filePattern": "LarpCam_{datum}_{nr}", "brightnessBoost": false, "dimUI": false, "lensLock": false,
                               "shutterSound": "System", "disposableDay": "", "disposableUsed": 0,
                               "voice": false, "rgbHistogram": true, "videoQuality": "2160p60", "videoHUD": "Standard",
-                              "videoStab": true, "videoAudio": true, "videoFollow": true, "videoTips": true, "timelapseEvery": 15, "speedRamp": false, "scannedRecipe": "", "challengeDone": ""])
+                              "videoStab": true, "videoAudio": true, "videoFollow": true, "videoTips": true, "timelapseEvery": 15, "speedRamp": false, "scannedRecipe": "", "challengeDone": "",
+                              "captionStyle": "Editorial", "suggestPoses": true, "saveScan": true, "alsoPhotos": false, "keepRAW": true])
         onboarded = d.bool(forKey: "onboarded")
         aiMode = AIMode(rawValue: d.string(forKey: "aiMode") ?? "") ?? .ensemble
         autoScan = d.bool(forKey: "autoScan")
@@ -132,6 +138,11 @@ final class AppSettings: ObservableObject {
         rgbHistogram = d.bool(forKey: "rgbHistogram")
         scannedRecipe = d.string(forKey: "scannedRecipe") ?? ""
         challengeDone = d.string(forKey: "challengeDone") ?? ""
+        captionStyle = CaptionStyle(rawValue: d.string(forKey: "captionStyle") ?? "") ?? .editorial
+        suggestPoses = d.bool(forKey: "suggestPoses")
+        saveScan = d.bool(forKey: "saveScan")
+        alsoPhotos = d.bool(forKey: "alsoPhotos")
+        keepRAW = d.bool(forKey: "keepRAW")
     }
 
     /// Für Hintergrund-Threads: direkt aus UserDefaults
@@ -146,9 +157,67 @@ struct SettingsScreen: View {
     @Environment(\.dismiss) private var dismiss
     @State private var licenses = false
 
+    @State private var storage: String?
+
     var body: some View {
         NavigationStack {
             Form {
+                Section {
+                    Picker("Raster", selection: $s.grid) {
+                        ForEach(["Aus", "Drittel", "Goldener Schnitt", "Diagonalen", "Kreuz", "Quadrat"], id: \.self) { Text($0).tag($0) }
+                    }
+                    Toggle("Wasserwaage", isOn: $s.showLevel)
+                    Picker("Auslöserton", selection: $s.shutterSound) {
+                        ForEach(SoundKit.shutters, id: \.self) { Text($0).tag($0) }
+                    }
+                    Toggle("Rollen vorschlagen", isOn: $s.suggestPoses)
+                    Toggle("Scan speichern", isOn: $s.saveScan)
+                } header: { Text("Kamera") } footer: {
+                    Text("Rollen vorschlagen wählt im Rollen-Modus eine Pose passend zur Szene. Scan speichern übernimmt den gelben Rahmen als Zuschnitt, wenn du vor dem Ziel auslöst.")
+                }
+
+                Section {
+                    HStack(spacing: 8) {
+                        ForEach(CaptionStyle.allCases) { c in
+                            let on = s.captionStyle == c
+                            Button { s.captionStyle = c } label: {
+                                VStack(spacing: 8) {
+                                    Text("Was ich sehe")
+                                        .font(c.font(20))
+                                        .foregroundStyle(on ? Palette.acc : Palette.ink)
+                                        .lineLimit(1)
+                                        .minimumScaleFactor(0.7)
+                                    Text(c.rawValue)
+                                        .font(.system(size: 12, weight: .medium))
+                                        .foregroundStyle(Palette.mut)
+                                }
+                                .frame(maxWidth: .infinity, minHeight: 76)
+                                .background(Palette.s2, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .stroke(on ? Palette.acc : .clear, lineWidth: 1.5))
+                            }
+                            .buttonStyle(PressStyle())
+                        }
+                    }
+                    .listRowInsets(EdgeInsets(top: 12, leading: 12, bottom: 12, trailing: 12))
+                } header: { Text("Beschriftung") } footer: {
+                    Text("Schrift für die Zeile unter dem Bild bei den Rahmen Papier, Sofort und Weiß.")
+                }
+
+                Section {
+                    Toggle("Auch in Fotos sichern", isOn: $s.alsoPhotos)
+                    Toggle("RAW-Originale behalten", isOn: $s.keepRAW)
+                    HStack {
+                        Text("Speicher")
+                        Spacer()
+                        Text(storage ?? "…")
+                            .monospacedDigit()
+                            .foregroundStyle(Palette.mut)
+                    }
+                } header: { Text("Mediathek") } footer: {
+                    Text("Ohne RAW-Originale legt LarpCam nur das entwickelte Bild ab und spart etwa drei Viertel des Platzes.")
+                }
+
                 Section {
                     ForEach(AIMode.allCases) { m in
                         Button { s.aiMode = m } label: {
@@ -163,7 +232,6 @@ struct SettingsScreen: View {
                     Toggle("Automatisch scannen, wenn du still hältst", isOn: $s.autoScan)
                     Toggle("Automatisch zoomen", isOn: $s.autoZoom)
                     Toggle("Automatisch auslösen", isOn: $s.autoCapture)
-                    Toggle("Wasserwaage", isOn: $s.showLevel)
                     Toggle("Haptik", isOn: $s.haptics)
                 }
 
@@ -188,9 +256,6 @@ struct SettingsScreen: View {
                     Picker("Auflösung", selection: $s.resolution) {
                         ForEach([12, 24, 48], id: \.self) { Text("\($0) MP").tag($0) }
                     }
-                    Picker("Auslöseton", selection: $s.shutterSound) {
-                        ForEach(SoundKit.shutters, id: \.self) { Text($0).tag($0) }
-                    }
                     Toggle("Auslösen per Stimme („Cheese“)", isOn: $s.voice)
                     Toggle("Objektiv sperren", isOn: Binding(get: { s.lensLock }, set: { on in
                         if let cam { cam.setLensLock(on) } else { s.lensLock = on }
@@ -212,9 +277,6 @@ struct SettingsScreen: View {
                     }
                     Toggle("Falschfarben", isOn: $s.falseColor)
                     Toggle("RGB-Histogramm", isOn: $s.rgbHistogram)
-                    Picker("Gitter", selection: $s.grid) {
-                        ForEach(["Aus", "Drittel", "Goldener Schnitt", "Diagonalen", "Kreuz", "Quadrat"], id: \.self) { Text($0).tag($0) }
-                    }
                 } header: { Text("Sucher") } footer: {
                     Text("Peaking färbt scharfe Kanten, im Makro-Modus und beim manuellen Fokus. Zebra streift fast ausgefressene Stellen. Falschfarben: Lila zu dunkel, Grün Mitte, Rosa Hauttöne, Rot ausgefressen. Doppeltippen im Sucher blendet alles aus, langes Drücken sperrt Fokus und Belichtung.")
                 }
@@ -262,10 +324,30 @@ struct SettingsScreen: View {
             }
             .scrollContentBackground(.hidden)
             .background(Palette.bg)
-            .navigationTitle("Einstellungen")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) { Button("Fertig") { dismiss() } }
+            .safeAreaInset(edge: .top, spacing: 0) {
+                HStack {
+                    Text("Einstellungen")
+                        .font(.system(size: 32, weight: .bold))
+                        .foregroundStyle(Palette.ink)
+                    Spacer()
+                    Button { dismiss() } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(Palette.ink)
+                            .frame(width: 40, height: 40)
+                            .background(Palette.s2, in: Circle())
+                    }
+                    .accessibilityLabel("Schließen")
+                }
+                .padding(.horizontal, 20)
+                .padding(.top, 20)
+                .padding(.bottom, 8)
+                .background(Palette.bg)
+            }
+            .toolbar(.hidden, for: .navigationBar)
+            .task {
+                let b = await Task.detached { LibraryStore.shared.storageBytes() }.value
+                storage = ByteCountFormatter.string(fromByteCount: b, countStyle: .file)
             }
             .sheet(isPresented: $licenses) { AboutView() }
         }
@@ -300,151 +382,6 @@ struct OptionRow: View {
     }
 }
 
-// MARK: Einrichtung beim ersten Start
-
-struct OnboardingView: View {
-    @ObservedObject private var s = AppSettings.shared
-    @State private var page = 0
-
-    var body: some View {
-        VStack(spacing: 0) {
-            TabView(selection: $page) {
-                welcome.tag(0)
-                ai.tag(1)
-                guidance.tag(2)
-                hud.tag(3)
-            }
-            .tabViewStyle(.page(indexDisplayMode: .never))
-
-            HStack(spacing: 8) {
-                ForEach(0..<4, id: \.self) { i in
-                    Capsule()
-                        .fill(i == page ? Palette.acc : Palette.s2)
-                        .frame(width: i == page ? 20 : 8, height: 8)
-                }
-            }
-            .animation(.easeOut(duration: 0.2), value: page)
-            .padding(.bottom, 20)
-
-            Button {
-                if page < 3 { withAnimation(.easeOut(duration: 0.25)) { page += 1 } } else { s.onboarded = true }
-            } label: {
-                Text(page < 3 ? "Weiter" : "Los geht’s")
-                    .font(.system(size: 17, weight: .semibold))
-                    .foregroundStyle(Palette.onAcc)
-                    .frame(maxWidth: .infinity, minHeight: 52)
-            }
-            .buttonStyle(PressStyle())
-            .glass(Capsule(), tint: Palette.acc)
-            .padding(.horizontal, 24)
-            .padding(.bottom, 16)
-        }
-        .background(Palette.bg.ignoresSafeArea())
-        .preferredColorScheme(.dark)
-    }
-
-    private var hud: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text("Wie viel beim Filmen?")
-                .font(.system(size: 28, weight: .semibold))
-                .foregroundStyle(Palette.ink)
-                .padding(.top, 48)
-            Text("Was im Sucher steht, während du filmst. Änderbar in den Einstellungen unter Video.")
-                .font(.system(size: 15))
-                .foregroundStyle(Palette.sec)
-            ForEach(HUDLevel.all, id: \.self) { h in
-                Button { s.videoHUD = h } label: {
-                    OptionRow(title: h, detail: HUDLevel.detail(h), on: s.videoHUD == h)
-                        .padding(16)
-                        .background(Palette.s1, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous)
-                            .stroke(s.videoHUD == h ? Palette.acc : Palette.line, lineWidth: 1))
-                }
-                .buttonStyle(PressStyle())
-            }
-            Spacer()
-        }
-        .padding(.horizontal, 24)
-    }
-
-    private var welcome: some View {
-        VStack(alignment: .leading, spacing: 20) {
-            Spacer()
-            BrandMark(size: 88)
-            VStack(alignment: .leading, spacing: 6) {
-                Text("LarpCam")
-                    .font(.system(size: 40, weight: .semibold))
-                    .foregroundStyle(Palette.ink)
-                Text("Fotografier, als wärst du Profi")
-                    .font(.system(size: 20, weight: .medium))
-                    .foregroundStyle(Palette.acc)
-            }
-            Text("Halt die Kamera auf eine Szene. LarpCam findet das beste Bild, legt einen Rahmen drauf und führt dich hin. Den Rest larpst du.")
-                .font(.system(size: 17))
-                .foregroundStyle(Palette.sec)
-                .fixedSize(horizontal: false, vertical: true)
-            Spacer()
-            Spacer()
-        }
-        .padding(.horizontal, 28)
-    }
-
-    private var ai: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text("Welche KI soll bewerten?")
-                .font(.system(size: 28, weight: .semibold))
-                .foregroundStyle(Palette.ink)
-                .padding(.top, 48)
-            Text("Sie entscheidet, welcher Ausschnitt am schönsten ist. Du kannst das später in den Einstellungen ändern.")
-                .font(.system(size: 15))
-                .foregroundStyle(Palette.sec)
-            ForEach(AIMode.allCases) { m in
-                Button { s.aiMode = m } label: {
-                    OptionRow(title: m.title, detail: m.detail, on: s.aiMode == m)
-                        .padding(16)
-                        .background(Palette.s1, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous)
-                            .stroke(s.aiMode == m ? Palette.acc : Palette.line, lineWidth: 1))
-                }
-                .buttonStyle(PressStyle())
-            }
-            Spacer()
-        }
-        .padding(.horizontal, 24)
-    }
-
-    private var guidance: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text("Wie viel soll automatisch passieren?")
-                .font(.system(size: 28, weight: .semibold))
-                .foregroundStyle(Palette.ink)
-                .padding(.top, 48)
-                .fixedSize(horizontal: false, vertical: true)
-            VStack(spacing: 0) {
-                toggle("Automatisch scannen", "Sobald du still hältst, sucht die App das beste Bild", $s.autoScan)
-                toggle("Automatisch zoomen", "Bist du am Rahmen, zoomt die Kamera selbst hinein", $s.autoZoom)
-                toggle("Automatisch auslösen", "Passt alles, löst die Kamera nach einem kurzen Moment aus", $s.autoCapture)
-                toggle("Automatisch bearbeiten", "Look, Licht und Farbe passend zum Motiv", $s.autoEdit)
-            }
-            .background(Palette.s1, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-            Spacer()
-        }
-        .padding(.horizontal, 24)
-    }
-
-    private func toggle(_ t: String, _ d: String, _ b: Binding<Bool>) -> some View {
-        Toggle(isOn: b) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(t).font(.system(size: 16, weight: .medium)).foregroundStyle(Palette.ink)
-                Text(d).font(.system(size: 13)).foregroundStyle(Palette.sec)
-            }
-        }
-        .tint(Palette.acc)
-        .padding(16)
-    }
-}
-
-/// Status der zusätzlichen KI-Modelle
 struct ModelSection: View {
     @ObservedObject private var sd = Diffusion.shared
     @State private var confirm = false

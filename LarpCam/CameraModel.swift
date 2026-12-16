@@ -80,6 +80,8 @@ final class CameraModel: NSObject, ObservableObject {
     @Published var stackFocus = true
     @Published var lensLock = false
     @Published var sceneRoles: [String] = []
+    /// Was im Rahmen liegt, auf Deutsch, z. B. „Kaktus“
+    @Published var subject: String?
     @Published var rgbHist: [[Float]] = []
     @Published var faceDark = false
     /// Kamerasteuerung zeigt ihr Overlay: eigene Leisten ausblenden
@@ -658,6 +660,10 @@ final class CameraModel: NSObject, ObservableObject {
         params.apply(look)
         params.lut = lut
         if !flat, abs(pitch) >= 1.5, abs(pitch) <= 20, !front { params.keystone = pitch }
+        // Scan speichern: Rahmen als Zuschnitt übernehmen, wenn er kleiner als das Bild ist
+        if settings.saveScan, mode.guided, !aligned, let c = plan?.crop, c.width < 0.92 || c.height < 0.92 {
+            params.crop = c
+        }
         if let d = device {
             params.fov = Double(d.activeFormat.videoFieldOfView)
             params.zoomFactor = Double(d.videoZoomFactor)
@@ -1090,10 +1096,16 @@ extension CameraModel: AVCapturePhotoCaptureDelegate {
             default:
                 break
             }
-            let ext = shot.raw != nil ? "dng" : self.fileExtension
+            // RAW nur behalten, wenn gewünscht und ein entwickeltes Bild dabei ist
+            let keepRaw = shot.raw != nil && (self.settings.keepRAW || shot.processed == nil)
+            let stored = keepRaw ? original : (shot.processed ?? original)
+            let ext = keepRaw ? "dng" : self.fileExtension
+            if self.settings.alsoPhotos && k != .disposable, let photo = shot.processed ?? (shot.raw == nil ? original : nil) {
+                AutoEdit.saveToPhotos(photo, name: FileNamer.next(mode: self.mode.rawValue)) { _ in }
+            }
             DispatchQueue.main.async {
-                var item = self.library.add(original: original, raw: shot.raw != nil,
-                                            processed: shot.raw != nil ? shot.processed : nil, params: params, ext: ext)
+                var item = self.library.add(original: stored, raw: keepRaw,
+                                            processed: keepRaw ? shot.processed : nil, params: params, ext: ext)
                 if all.count > 1 { item.burstOf = all.count }
                 item.mode = self.mode.rawValue
                 if k == .disposable {
@@ -1349,8 +1361,23 @@ extension CameraModel {
         }
 
         // Szene erkennen: Modus vorschlagen, passende Rollen
-        if (m == .auto || m == .pose), now - lastClassify > 2 {
+        if m.guided && !m.isVideo, now - lastClassify > 1.5 {
             lastClassify = now
+            // Motiv benennen: Ausschnitt im Rahmen, sonst das ganze Bild
+            var region = vis
+            if let c = DispatchQueue.main.sync(execute: { self.plan?.crop }) {
+                let e = vis.extent
+                let r = CGRect(x: e.minX + c.minX * e.width, y: e.minY + (1 - c.maxY) * e.height,
+                               width: c.width * e.width, height: c.height * e.height).intersection(e)
+                if r.width > 32 && r.height > 32 { region = vis.cropped(to: r) }
+            }
+            let crop = Composer.downscaled(region, maxSide: 360)
+            let sreq = VNClassifyImageRequest()
+            try? VNImageRequestHandler(ciImage: crop, orientation: .up).perform([sreq])
+            let name = SubjectNames.best(sreq.results ?? [])
+            DispatchQueue.main.async { if name != nil || self.plan == nil { self.subject = name } }
+        }
+        if (m == .auto || m == .pose), now - lastClassify < 0.01 {
             let small = Composer.downscaled(vis, maxSide: 360)
             let req = VNClassifyImageRequest()
             try? VNImageRequestHandler(ciImage: small, orientation: .up).perform([req])

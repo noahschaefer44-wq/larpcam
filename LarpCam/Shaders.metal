@@ -55,45 +55,31 @@ fragment float4 overlayFragment(VOut in [[stage_in]], constant OverlayUniforms& 
     if (u.hasPlan > 0.5) {
         float4 r = u.crop * float4(u.size, u.size);
         bool inside = px.x >= r.x && px.x <= r.x + r.z && px.y >= r.y && px.y <= r.y + r.w;
-        if (!inside) c = over(c, float3(0.0), u.aligned > 0.5 ? 0.6 : 0.45);
+        if (!inside) c = over(c, float3(0.0), u.aligned > 0.5 ? 0.35 : 0.2);
 
-        // Drittel-Raster
-        if (inside) {
-            float d = min(min(abs(px.x - (r.x + r.z / 3.0)), abs(px.x - (r.x + r.z * 2.0 / 3.0))),
-                          min(abs(px.y - (r.y + r.w / 3.0)), abs(px.y - (r.y + r.w * 2.0 / 3.0))));
-            c = over(c, ink, stroke(d, 1.0 * k) * 0.35);
-        }
+        // Rahmen: abgerundet, durchgehend gelb
+        float rad = 12.0 * k;
+        float2 cc = r.xy + r.zw * 0.5;
+        float2 q = abs(px - cc) - (r.zw * 0.5 - rad);
+        float sd = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - rad;
+        c = over(c, acc, stroke(abs(sd), (u.aligned > 0.5 ? 4.5 : 3.5) * k));
 
-        // Eckwinkel
-        float L = min(r.z, r.w) * 0.12;
-        float2 tl = r.xy, tr = float2(r.x + r.z, r.y), bl = float2(r.x, r.y + r.w), br = r.xy + r.zw;
-        float db = 1e5;
-        db = min(db, min(segDist(px, tl, tl + float2(L, 0)), segDist(px, tl, tl + float2(0, L))));
-        db = min(db, min(segDist(px, tr, tr - float2(L, 0)), segDist(px, tr, tr + float2(0, L))));
-        db = min(db, min(segDist(px, bl, bl + float2(L, 0)), segDist(px, bl, bl - float2(0, L))));
-        db = min(db, min(segDist(px, br, br - float2(L, 0)), segDist(px, br, br - float2(0, L))));
-        c = over(c, u.aligned > 0.5 ? acc : ink, stroke(db, (u.aligned > 0.5 ? 4.0 : 3.0) * k));
-
-        // Pfeil vom Motiv zum Zielpunkt, verschwindet sobald alles passt
+        // gestrichelte Linie vom Motiv zum Ziel, kleines Kreuz am Ziel
         float2 s = u.subject * u.size, t = u.target * u.size;
         float len = length(t - s);
-        bool guiding = u.aligned < 0.5;
-        if (guiding && len > 24.0 * k) {
-            float2 dir = (t - s) / len, nrm = float2(-dir.y, dir.x);
-            float2 a = s + dir * 14.0 * k, e = t - dir * 10.0 * k;
-            float da = segDist(px, a, e);
-            da = min(da, segDist(px, e, e - dir * 9.0 * k + nrm * 6.0 * k));
-            da = min(da, segDist(px, e, e - dir * 9.0 * k - nrm * 6.0 * k));
-            c = over(c, ink, stroke(da, 2.0 * k));
-        }
-        if (guiding && len > 24.0 * k) {
-            c = over(c, ink, stroke(abs(length(px - s) - 10.0 * k), 2.0 * k));
-            c = over(c, acc, 1.0 - smoothstep(5.0 * k - 0.75, 5.0 * k + 0.75, length(px - t)));
+        if (u.aligned < 0.5 && len > 20.0 * k) {
+            float2 dir = (t - s) / len;
+            float along = dot(px - s, dir);
+            float dash = step(0.5, fract(along / (12.0 * k)));
+            float dd = segDist(px, s, t);
+            c = over(c, acc, stroke(dd, 3.0 * k) * dash);
+            float cr = min(segDist(px, t - float2(7.0 * k, 0), t + float2(7.0 * k, 0)), segDist(px, t - float2(0, 7.0 * k), t + float2(0, 7.0 * k)));
+            c = over(c, acc, stroke(cr, 2.0 * k));
         }
     }
 
     // Gitter, wenn kein Rahmen geführt wird
-    if (u.grid > 0.5 && u.hasPlan < 0.5) {
+    if (u.grid > 0.5) {
         float2 S = u.size;
         float d = 1e5;
         int g = int(u.grid + 0.5);
@@ -117,15 +103,18 @@ fragment float4 overlayFragment(VOut in [[stage_in]], constant OverlayUniforms& 
         c = over(c, ink, stroke(d, 1.0 * k) * 0.4);
     }
 
-    // Wasserwaage: bleibt parallel zum echten Horizont, rot wenn gerade
+    // Wasserwaage: lange Linie mit Lücke, gelb wenn gerade, grünes Kreuz in der Mitte
     if (u.level > 0.5) {
+        const float3 green = float3(0.2, 0.84, 0.36);
         float2 m = u.size * 0.5;
         bool flat = abs(u.roll) < 1.0;
         float a = flat ? 0.0 : -u.roll * M_PI_F / 180.0;
         float2 d = float2(cos(a), sin(a));
-        float g = 12.0 * k, w = 48.0 * k;
+        float g = 6.0 * k, w = u.size.x * 0.2;
         float dl = min(segDist(px, m - d * (g + w), m - d * g), segDist(px, m + d * g, m + d * (g + w)));
-        c = over(c, flat ? acc : ink, stroke(dl, (flat ? 2.0 : 1.5) * k) * (flat ? 1.0 : 0.8));
+        c = over(c, flat ? acc : ink, stroke(dl, 2.0 * k) * (flat ? 1.0 : 0.85));
+        float cr = min(segDist(px, m - float2(8.0 * k, 0), m + float2(8.0 * k, 0)), segDist(px, m - float2(0, 8.0 * k), m + float2(0, 8.0 * k)));
+        c = over(c, green, stroke(cr, 2.0 * k));
     }
     return c;
 }

@@ -55,6 +55,16 @@ final class LibraryStore: ObservableObject {
         return try? JSONDecoder().decode(LibraryItem.self, from: merged)
     }
 
+    /// Belegter Speicher aller Fotos und Videos in Bytes
+    func storageBytes() -> Int64 {
+        guard let e = FileManager.default.enumerator(at: root, includingPropertiesForKeys: [.fileSizeKey]) else { return 0 }
+        var sum: Int64 = 0
+        for case let u as URL in e {
+            sum += Int64((try? u.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+        }
+        return sum
+    }
+
     func dir(_ id: UUID) -> URL { root.appendingPathComponent(id.uuidString, isDirectory: true) }
 
     func load() {

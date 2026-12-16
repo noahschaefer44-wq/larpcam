@@ -11,6 +11,7 @@ final class EditorModel: ObservableObject {
     @Published var report: AutoReport?
     @Published var analyzing = false
     @Published var lookThumbs: [FilmLook: UIImage] = [:]
+    @Published var recipeThumbs: [String: UIImage] = [:]
     @Published var lutThumbs: [String: UIImage] = [:]
     /// Rahmen in der Vorschau zeigen (aus, solange im KI-Tab getippt und gemalt wird)
     @Published var showFrame = true { didSet { if showFrame != oldValue { render() } } }
@@ -193,7 +194,21 @@ final class EditorModel: ObservableObject {
                 let img = Develop.tone(geo, p, auto: p.auto ? geo.autoAdjustmentFilters(options: [.redEye: false]) : [])
                 if let cg = Composer.ctx.createCGImage(img, from: img.extent) { out[l] = UIImage(cgImage: cg) }
             }
-            DispatchQueue.main.async { self.lookThumbs = out }
+            var rec: [String: UIImage] = [:]
+            for r in LookRecipe.all {
+                var p = base
+                r.apply(to: &p)
+                p.frame = .plain
+                p.dateStamp = false
+                p.grain = 0
+                let geo = Develop.geometry(small, p)
+                let img = Develop.tone(geo, p, auto: p.auto ? geo.autoAdjustmentFilters(options: [.redEye: false]) : [])
+                if let cg = Composer.ctx.createCGImage(img, from: img.extent) { rec[r.name] = UIImage(cgImage: cg) }
+            }
+            DispatchQueue.main.async {
+                self.lookThumbs = out
+                self.recipeThumbs = rec
+            }
         }
     }
 
@@ -292,7 +307,7 @@ final class EditorModel: ObservableObject {
 
 struct EditorScreen: View {
     enum Tab: String, CaseIterable, Identifiable {
-        case looks = "Looks", ai = "KI", light = "Licht", color = "Farbe", effects = "Effekte", frame = "Rahmen", crop = "Zuschnitt"
+        case looks = "Looks", light = "Anpassen", color = "Farbe", effects = "Effekte", frame = "Rahmen", crop = "Zuschnitt", ai = "KI"
         var id: String { rawValue }
         var icon: String {
             switch self {
@@ -422,15 +437,15 @@ struct EditorScreen: View {
 
     private var topBar: some View {
         HStack(spacing: 12) {
-            Button("Fertig") {
-                m.saveEdit()
-                close()
+            Button { close() } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(Palette.ink)
+                    .frame(width: 40, height: 40)
+                    .background(Palette.s1, in: Circle())
             }
-            .font(.system(size: 16, weight: .medium))
-            .foregroundStyle(Palette.ink)
-            .padding(.horizontal, 16)
-            .frame(height: 40)
-            .glass(Capsule())
+            .buttonStyle(PressStyle())
+            .accessibilityLabel("Verwerfen")
 
             Spacer()
 
@@ -442,12 +457,12 @@ struct EditorScreen: View {
                 Button { lens() } label: { Label("Bild im Web suchen", systemImage: "magnifyingglass") }
             } label: {
                 Image(systemName: "square.and.arrow.up")
-                    .font(.system(size: 17, weight: .medium))
+                    .font(.system(size: 16, weight: .medium))
                     .foregroundStyle(Palette.ink)
                     .frame(width: 40, height: 40)
+                    .background(Palette.s1, in: Circle())
                     .contentShape(Circle())
             }
-            .glass(Circle())
             .accessibilityLabel("Teilen")
 
             Button {
@@ -457,15 +472,35 @@ struct EditorScreen: View {
                     AutoEdit.saveToPhotos(data, name: FileNamer.next(mode: m.item.mode)) { ok in saveState = ok ? "Gesichert" : "Kein Zugriff" }
                 }
             } label: {
-                Text(saveState ?? "Sichern")
-                    .font(.system(size: 16, weight: .medium))
-                    .foregroundStyle(Palette.onAcc)
-                    .padding(.horizontal, 16)
-                    .frame(height: 40)
+                Group {
+                    if let st = saveState {
+                        Text(st).font(.system(size: 14, weight: .medium)).padding(.horizontal, 14)
+                    } else {
+                        Image(systemName: "arrow.down.to.line").font(.system(size: 16, weight: .medium)).frame(width: 40)
+                    }
+                }
+                .foregroundStyle(Palette.ink)
+                .frame(height: 40)
+                .background(Palette.s1, in: Capsule())
             }
             .buttonStyle(PressStyle())
-            .glass(Capsule(), tint: Palette.acc)
             .disabled(saveState == "Wird gesichert")
+            .accessibilityLabel("In Fotos sichern")
+
+            Button {
+                m.saveEdit()
+                close()
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "checkmark").font(.system(size: 14, weight: .bold))
+                    Text("Fertig").font(.system(size: 16, weight: .semibold))
+                }
+                .foregroundStyle(Palette.onAcc)
+                .padding(.horizontal, 16)
+                .frame(height: 40)
+                .background(Palette.acc, in: Capsule())
+            }
+            .buttonStyle(PressStyle())
         }
     }
 
@@ -546,30 +581,54 @@ struct EditorScreen: View {
     // MARK: Werkzeuge
 
     private var tabBar: some View {
-        HStack(spacing: 0) {
-            ForEach(Tab.allCases) { t in
-                Button { tab = t } label: {
-                    VStack(spacing: 4) {
-                        Image(systemName: t.icon)
-                            .font(.system(size: 17))
-                        Text(t.rawValue)
-                            .font(.system(size: 11, weight: .medium))
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 4) {
+                    ForEach(Tab.allCases) { t in
+                        Button { tab = t } label: {
+                            VStack(spacing: 4) {
+                                Text(t.rawValue)
+                                    .font(.system(size: 15, weight: tab == t ? .semibold : .medium))
+                                    .foregroundStyle(tab == t ? Palette.ink : Palette.mut)
+                                Circle()
+                                    .fill(Palette.acc)
+                                    .frame(width: 5, height: 5)
+                                    .opacity(changed(t) ? 1 : 0)
+                            }
+                            .padding(.horizontal, 14)
+                            .frame(height: 48)
+                            .background(tab == t ? Palette.s2 : .clear, in: Capsule())
+                            .contentShape(Capsule())
+                        }
+                        .buttonStyle(PressStyle())
+                        .id(t)
                     }
-                    .foregroundStyle(tab == t ? Palette.acc : Palette.sec)
-                    .frame(maxWidth: .infinity, minHeight: 52)
-                    .contentShape(Rectangle())
                 }
-                .buttonStyle(PressStyle())
+                .padding(4)
             }
+            .background(Palette.s1, in: Capsule())
+            .onChange(of: tab) { _, t in withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(t, anchor: .center) } }
         }
-        .padding(4)
-        .glass(RoundedRectangle(cornerRadius: 24, style: .continuous))
+    }
+
+    /// Gelber Punkt am Tab, wenn darin etwas verändert wurde
+    private func changed(_ t: Tab) -> Bool {
+        let p = m.params
+        switch t {
+        case .looks: return p.look != .natural || p.lut != nil || p.recipe != nil
+        case .light: return ParamItem.light.contains { p[keyPath: $0.key] != 0 }
+        case .color: return p.vibrance != 0 || p.saturation.contains { $0 != 0 } || p.hue.contains { $0 != 0 }
+        case .effects: return ParamItem.effects.contains { p[keyPath: $0.key] != 0 }
+        case .frame: return p.frame != .plain || p.dateStamp
+        case .crop: return p.crop != Composer.full || p.straighten != 0
+        case .ai: return p.aiBlur != 0 || !p.strokes.isEmpty || p.background != .keep || p.sky != .none || p.style != .none || p.upscale
+        }
     }
 
     @ViewBuilder
     private var toolArea: some View {
         switch tab {
-        case .looks: LooksTool(m: m)
+        case .looks: LooksTool(m: m) { tab = .light }
         case .ai: AITool(m: m, sub: $aiSub, brush: $brush)
         case .light: ParamTool(params: $m.params, items: ParamItem.light)
         case .color: ColorTool(params: $m.params)
@@ -601,6 +660,29 @@ struct ParamItem: Identifiable {
     var range: ClosedRange<Double> = -1...1
     var id: String { name }
 
+    var icon: String {
+        switch name {
+        case "Belichtung": return "plusminus.circle"
+        case "Kontrast": return "circle.lefthalf.filled"
+        case "Lichter": return "sun.max"
+        case "Schatten": return "moon"
+        case "Weiß": return "circle"
+        case "Schwarz": return "circle.fill"
+        case "Fade": return "aqi.low"
+        case "Temperatur": return "thermometer.medium"
+        case "Tönung": return "drop"
+        case "Korn": return "circle.grid.3x3"
+        case "Halation": return "sun.haze"
+        case "Glow": return "sparkle"
+        case "Lichteinfall": return "light.max"
+        case "Kratzer": return "scribble"
+        case "Staub": return "aqi.medium"
+        case "Bewegung": return "wind"
+        case "Vignette": return "camera.aperture"
+        default: return "slider.horizontal.3"
+        }
+    }
+
     static let light: [ParamItem] = [
         ParamItem(name: "Belichtung", key: \.exposure),
         ParamItem(name: "Kontrast", key: \.contrast),
@@ -624,42 +706,59 @@ struct ParamItem: Identifiable {
     ]
 }
 
-/// Chip-Reihe mit Wert, darunter ein Regler. Doppeltippen setzt zurück.
+/// Name und Wert, Strichskala, darunter runde Knöpfe je Regler. Doppeltippen setzt zurück.
 struct ParamTool: View {
     @Binding var params: EditParams
     let items: [ParamItem]
     @State private var selected = 0
 
     var body: some View {
-        VStack(spacing: 16) {
+        let it = items[min(selected, items.count - 1)]
+        let v = params[keyPath: it.key]
+        VStack(spacing: 8) {
+            HStack(spacing: 8) {
+                Text(it.name)
+                    .foregroundStyle(Palette.ink)
+                Text("\(Int((v * 100).rounded()))")
+                    .monospacedDigit()
+                    .foregroundStyle(v == 0 ? Palette.mut : Palette.acc)
+                    .contentTransition(.numericText())
+            }
+            .font(.system(size: 15, weight: .medium))
+            RulerSlider(value: Binding(get: { params[keyPath: it.key] }, set: { params[keyPath: it.key] = $0 }), range: it.range)
+                .padding(.horizontal, 24)
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    ForEach(Array(items.enumerated()), id: \.offset) { i, it in
-                        let v = params[keyPath: it.key]
+                HStack(spacing: 12) {
+                    ForEach(Array(items.enumerated()), id: \.offset) { i, item in
+                        let on = selected == i
+                        let val = params[keyPath: item.key]
                         Button { selected = i } label: {
-                            VStack(spacing: 2) {
-                                Text(it.name)
-                                    .font(.system(size: 13, weight: .medium))
-                                    .foregroundStyle(selected == i ? Palette.acc : Palette.sec)
-                                Text(v == 0 ? "–" : "\(Int((v * 100).rounded()))")
-                                    .font(.system(size: 12))
-                                    .monospacedDigit()
-                                    .foregroundStyle(v == 0 ? Palette.mut : Palette.ink)
+                            VStack(spacing: 6) {
+                                Image(systemName: item.icon)
+                                    .font(.system(size: 17))
+                                    .foregroundStyle(on ? Palette.acc : Palette.ink)
+                                    .frame(width: 48, height: 48)
+                                    .background(Palette.s1, in: Circle())
+                                    .overlay(Circle().stroke(on ? Palette.acc : .clear, lineWidth: 1.5))
+                                    .overlay(alignment: .topTrailing) {
+                                        Circle().fill(Palette.acc).frame(width: 6, height: 6).opacity(val != 0 && !on ? 1 : 0)
+                                    }
+                                Text(item.name)
+                                    .font(.system(size: 11, weight: .medium))
+                                    .foregroundStyle(on ? Palette.ink : Palette.mut)
+                                    .lineLimit(1)
                             }
-                            .padding(.horizontal, 12)
-                            .frame(height: 48)
+                            .frame(width: 64)
                         }
-                        .simultaneousGesture(TapGesture(count: 2).onEnded { params[keyPath: it.key] = 0 })
-                        .glass(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .buttonStyle(PressStyle())
+                        .simultaneousGesture(TapGesture(count: 2).onEnded { params[keyPath: item.key] = 0 })
                     }
                 }
                 .padding(.horizontal, 16)
             }
-            let it = items[min(selected, items.count - 1)]
-            ValueSlider(value: Binding(get: { params[keyPath: it.key] }, set: { params[keyPath: it.key] = $0 }), range: it.range)
-                .padding(.horizontal, 24)
+            .mask(EdgeFade())
         }
-        .padding(.top, 8)
+        .padding(.top, 4)
     }
 }
 
@@ -682,6 +781,8 @@ struct ValueSlider: View {
 
 struct LooksTool: View {
     @ObservedObject var m: EditorModel
+    var openAdjust: () -> Void = {}
+    @AppStorage("lookTipSeen") private var tipSeen = false
     @ObservedObject private var store = LUTStore.shared
     @State private var luts = false
     @State private var category = LUTStore.shared.categories.first ?? ""
@@ -758,17 +859,63 @@ struct LooksTool: View {
                 .frame(height: 70)
             } else {
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(FilmLook.allCases) { l in
-                            thumb(name: l.rawValue, image: m.lookThumbs[l], on: m.params.look == l) { m.params.apply(l) }
+                    HStack(spacing: 10) {
+                        ForEach(LookRecipe.all) { r in
+                            let on = m.params.recipe == r.name || (m.params.recipe == nil && r.name == "Natur" && m.params.look == .natural && m.params.lut == nil)
+                            Button {
+                                if on && r.name != "Natur" {
+                                    tipSeen = true
+                                    openAdjust()
+                                } else {
+                                    r.apply(to: &m.params)
+                                    m.params.lut = nil
+                                }
+                            } label: {
+                                VStack(spacing: 6) {
+                                    Group {
+                                        if let img = m.recipeThumbs[r.name] { Image(uiImage: img).resizable().scaledToFill() } else { Palette.s1 }
+                                    }
+                                    .frame(width: 64, height: 80)
+                                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(on ? Palette.acc : .clear, lineWidth: 2))
+                                    .overlay {
+                                        if on && r.name != "Natur" {
+                                            Image(systemName: "slider.horizontal.3")
+                                                .font(.system(size: 14, weight: .semibold))
+                                                .foregroundStyle(.white)
+                                                .frame(width: 30, height: 30)
+                                                .background(Color.black.opacity(0.45), in: Circle())
+                                        }
+                                    }
+                                    Text(r.name.uppercased())
+                                        .font(.system(size: 11, weight: .semibold))
+                                        .tracking(1)
+                                        .foregroundStyle(on ? Palette.acc : Palette.sec)
+                                        .lineLimit(1)
+                                }
+                            }
+                            .buttonStyle(PressStyle())
                         }
                     }
                     .padding(.horizontal, 16)
                 }
-                .frame(height: 70)
+                .frame(height: 104)
+                .mask(EdgeFade())
+                .overlay(alignment: .top) {
+                    if !tipSeen && m.params.recipe != nil && m.params.recipe != "Natur" {
+                        Text("Jeder Look ist aus Reglern gebaut. Nochmal tippen zeigt sie.")
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(Palette.onAcc)
+                            .padding(.horizontal, 12)
+                            .frame(height: 32)
+                            .background(Palette.acc, in: Capsule())
+                            .offset(y: -38)
+                            .onTapGesture { tipSeen = true }
+                    }
+                }
             }
 
-            if luts ? m.params.lut != nil : m.params.look != .natural {
+            if luts && m.params.lut != nil {
                 HStack(spacing: 12) {
                     Text("Stärke")
                         .font(.system(size: 13))
@@ -1055,6 +1202,15 @@ struct FrameTool: View {
                 }
                 .padding(.horizontal, 16)
             }
+            if [.paper, .instant, .white].contains(params.frame) {
+                TextField("Beschriftung", text: Binding(get: { params.caption ?? "" }, set: { params.caption = $0.isEmpty ? nil : $0 }))
+                    .font(AppSettings.shared.captionStyle.font(20))
+                    .foregroundStyle(Palette.ink)
+                    .padding(.horizontal, 14)
+                    .frame(height: 40)
+                    .background(Palette.s1, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .padding(.horizontal, 24)
+            }
             Toggle(isOn: $params.dateStamp) {
                 Text("Datumsstempel")
                     .font(.system(size: 15))
@@ -1080,6 +1236,7 @@ struct FrameSwatch: View {
             case .black: return (.black, 3, 3)
             case .negative: return (Color(white: 0.08), 2, 8)
             case .specs: return (.white, 3, 10)
+            case .instant: return (Color(red: 0.973, green: 0.965, blue: 0.945), 4, 16)
             }
         }()
         return ZStack(alignment: .top) {

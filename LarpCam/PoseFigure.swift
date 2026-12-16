@@ -130,9 +130,16 @@ struct PoseGhost: View {
                 let ys = joints.values.map { $0.y }
                 h = max(40, (ys.max() ?? 0) - (ys.min() ?? 0)) * 1.08
             } else {
-                h = size.height * 0.74
-                let top = size.height * 0.14
-                joints = pose.joints.mapValues { CGPoint(x: size.width / 2 + ($0.x - 0.5) * h, y: top + $0.y * h) }
+                let area = CGSize(width: size.width, height: size.height * 0.86)
+                let lay = pose.layout(in: area)
+                joints = lay.figures[0].mapValues { CGPoint(x: $0.x, y: $0.y + size.height * 0.1) }
+                h = lay.h
+                let others = lay.figures.dropFirst().map { $0.mapValues { CGPoint(x: $0.x, y: $0.y + size.height * 0.1) } }
+                let hh0 = h
+                ctx.drawLayer { layer in
+                    layer.opacity = 0.35
+                    for f in others { PoseFigure.draw(&layer, joints: f, h: hh0, fill: .white, outline: .black.opacity(0.6)) }
+                }
             }
             let jj = joints, hh = h
             ctx.drawLayer { layer in
@@ -151,13 +158,16 @@ struct PoseGhost: View {
 struct PoseThumb: View {
     let pose: Pose
     var color: Color = Palette.sec
+    var shade: Color? = nil
 
     var body: some View {
         Canvas { ctx, size in
-            let h = size.height * 0.88
-            let top = size.height * 0.06
-            let joints = pose.joints.mapValues { CGPoint(x: size.width / 2 + ($0.x - 0.5) * h, y: top + $0.y * h) }
-            PoseFigure.draw(&ctx, joints: joints, h: h, fill: color)
+            let (figs, h) = pose.layout(in: size)
+            // hintere Figuren zuerst, leicht dunkler
+            for (i, f) in figs.enumerated().reversed() {
+                PoseFigure.draw(&ctx, joints: f, h: h, fill: i == 0 ? color : (shade.map { _ in color.opacity(0.92) } ?? color),
+                                outline: shade?.opacity(0.9))
+            }
         }
     }
 }

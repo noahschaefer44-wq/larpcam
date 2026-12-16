@@ -274,7 +274,10 @@ enum FrameComposer {
         case .black: top = m * 0.035; side = top; bottom = top; bg = .black
         case .negative: top = m * 0.13; side = m * 0.025; bottom = top; bg = UIColor(white: 0.06, alpha: 1)
         case .specs: top = m * 0.045; side = top; bottom = m * 0.17
+        case .instant: top = m * 0.055; side = top; bottom = m * 0.26; bg = UIColor(red: 0.973, green: 0.965, blue: 0.945, alpha: 1)
         }
+        let caption = (p.caption ?? "").trimmingCharacters(in: .whitespaces)
+        if p.frame == .white && !caption.isEmpty { bottom = m * 0.16 }
         if p.frame == .plain && !p.dateStamp { return photo }
 
         let size = CGSize(width: w + side * 2, height: h + top + bottom)
@@ -343,6 +346,24 @@ enum FrameComposer {
                 ds.draw(at: CGPoint(x: size.width - side - ds.size().width, y: y + m * 0.042))
             default:
                 break
+            }
+
+            if !caption.isEmpty && [.paper, .instant, .white].contains(p.frame) {
+                let style = CaptionStyle(rawValue: UserDefaults.standard.string(forKey: "captionStyle") ?? "") ?? .editorial
+                let attrs: [NSAttributedString.Key: Any] = [
+                    .font: style.uiFont(m * 0.07),
+                    .foregroundColor: UIColor(red: 0.10, green: 0.09, blue: 0.08, alpha: 1)
+                ]
+                let s = NSAttributedString(string: caption, attributes: attrs)
+                let b = s.size()
+                let k = min(1, (size.width - side * 4) / max(b.width, 1))
+                c.saveGState()
+                let x = (size.width - b.width * k) / 2
+                let y = top + h + (bottom - b.height * k) / 2
+                c.translateBy(x: x, y: y)
+                c.scaleBy(x: k, y: k)
+                s.draw(at: .zero)
+                c.restoreGState()
             }
         }
         return ui.cgImage ?? photo

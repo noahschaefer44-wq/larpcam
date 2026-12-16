@@ -33,7 +33,7 @@ enum AspectRatio: String, Codable, CaseIterable, Identifiable {
 }
 
 enum FrameStyle: String, Codable, CaseIterable, Identifiable {
-    case plain = "Ohne", white = "Weiß", paper = "Papier", black = "Schwarz", negative = "Negativ", specs = "Daten"
+    case plain = "Ohne", white = "Weiß", paper = "Papier", instant = "Sofort", specs = "Daten", negative = "Negativ", black = "Schwarz"
     var id: String { rawValue }
 }
 
@@ -127,9 +127,14 @@ struct EditParams: Codable, Equatable {
     var frame: FrameStyle = .plain
     var dateStamp = false
     var info = ShotInfo()
+    /// Handschrift-Zeile unter dem Bild (Papier, Sofort, Weiß)
+    var caption: String?
+    /// Name des Regler-Looks, falls einer gewählt ist
+    var recipe: String?
 
     /// Setzt einen Look als Startpunkt, alle Werte bleiben danach einstellbar
     mutating func apply(_ l: FilmLook) {
+        recipe = nil
         look = l
         lookAmount = 1
         let p = l.preset

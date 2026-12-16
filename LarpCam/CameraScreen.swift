@@ -19,46 +19,72 @@ struct CameraScreen: View {
     @State private var openTool: String?
     @State private var ideaPrompt = false
     @State private var idea = ""
+    @State private var menu: TopMenu?
+    @State private var showTools = false
+    @State private var showPoses = false
+    @State private var drawStart: CGPoint?
+    @State private var drawRect: CGRect?
+    @State private var pickedPose = false
+
+    private enum TopMenu { case format, exposure }
 
     var body: some View {
         VStack(spacing: 0) {
             topBar
-                .padding(.horizontal, 16)
-                .frame(height: 56)
+                .padding(.horizontal, 12)
+                .frame(height: 52)
                 .opacity(hud ? 1 : 0)
 
             GeometryReader { geo in
                 viewfinder(geo.size)
             }
             .aspectRatio(cam.aspect.value, contentMode: .fit)
-            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-            .padding(.horizontal, 8)
+            .overlay(alignment: .top) {
+                Group {
+                    if menu == .format { formatPanel } else if menu == .exposure { exposureStrip }
+                }
+                .padding(.top, 8)
+                .transition(.opacity.combined(with: .move(edge: .top)))
+            }
             .animation(.easeOut(duration: 0.25), value: cam.aspect)
 
-            Spacer(minLength: 8)
+            hintLine
+                .padding(.horizontal, 20)
+                .frame(height: 44)
+                .opacity(hud ? 1 : 0)
+
+            Spacer(minLength: 0)
 
             Group {
                 if !hud || cam.controlsFullscreen {
                     EmptyView()
                 } else if showControls {
                     controlsPanel
+                } else if showTools {
+                    ToolDock(tools: tools, open: $openTool)
                 } else {
-                    VStack(spacing: 12) {
-                        if cam.mode == .pose && openTool == nil { posePicker }
-                        ToolDock(tools: tools, open: $openTool)
-                    }
+                    iconRow
                 }
             }
             .transition(.opacity.combined(with: .move(edge: .bottom)))
             .onChange(of: cam.mode) { _, _ in openTool = nil }
 
             modeSwitcher
-                .padding(.top, 12)
+                .padding(.top, 8)
                 .opacity(hud ? 1 : 0)
             bottomRow
                 .padding(.horizontal, 28)
-                .padding(.top, 16)
+                .padding(.top, 12)
                 .padding(.bottom, 8)
+                .overlay(alignment: .top) {
+                    if let c = calloutText, hud {
+                        Callout(text: c)
+                            .offset(y: -40)
+                            .allowsHitTesting(false)
+                            .transition(.opacity.combined(with: .scale(scale: 0.9, anchor: .bottom)))
+                    }
+                }
+                .animation(.easeOut(duration: 0.2), value: calloutText)
         }
         .buttonStyle(PressStyle())
         .background(Palette.bg.ignoresSafeArea())
@@ -100,6 +126,22 @@ struct CameraScreen: View {
             LibraryScreen()
         }
         .sheet(isPresented: $showSettings) { SettingsScreen(cam: cam) }
+        .sheet(isPresented: $showPoses) {
+            PoseLibrarySheet(current: cam.pose) { p in
+                if cam.mode != .pose { cam.setMode(.pose) }
+                cam.setPose(p)
+                pickedPose = true
+            }
+        }
+        .onChange(of: showPoses) { _, open in open ? cam.pause() : cam.resume() }
+        .onChange(of: cam.sceneRoles) { _, roles in
+            // Rolle passend zur Szene vorschlagen, solange keine selbst gewählt ist
+            guard settings.suggestPoses, cam.mode == .pose, !pickedPose, let r = roles.first,
+                  cam.pose?.role != r, let p = PoseLibrary.all.first(where: { $0.role == r }) else { return }
+            cam.setPose(p)
+        }
+        .animation(.easeOut(duration: 0.2), value: menu)
+        .animation(.easeOut(duration: 0.2), value: showTools)
         .sheet(isPresented: $showLUTs) {
             LUTList(selected: $cam.lut)
         }
@@ -110,49 +152,156 @@ struct CameraScreen: View {
     // MARK: Oben
 
     private var topBar: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 4) {
             if cam.mode.isVideo {
-                Color.clear.frame(width: 40, height: 40)
+                barButton(menu == nil ? nil : "xmark", text: cam.activeQuality.label, on: false) { menu = nil }
+                    .opacity(cam.videoRecording ? 0 : 1)
             } else {
-                GlassIcon(symbol: flashIcon, active: cam.flash != .off, size: 40) { cam.cycleFlash() }
-                    .accessibilityLabel("Blitz")
+                barButton(cam.aspect == .r9x16 ? "rectangle.portrait" : "rectangle.portrait", text: cam.aspect.rawValue,
+                          chevron: true, on: menu == .format) { menu = menu == .format ? nil : .format }
+                    .accessibilityLabel("Format")
             }
             Spacer(minLength: 0)
-            statusPill
+            if cam.mode.isVideo {
+                statusPill
+            } else {
+                barButton(flashIcon, on: cam.flash != .off) { cam.cycleFlash() }
+                    .accessibilityLabel("Blitz")
+                barButton("camera.aperture", chevron: true, on: menu == .exposure || cam.manual || abs(cam.bias) > 0.05) {
+                    menu = menu == .exposure ? nil : .exposure
+                }
+                .accessibilityLabel("Belichtung")
+            }
             Spacer(minLength: 0)
-            GlassIcon(symbol: "gearshape", size: 40) { showSettings = true }
-                .accessibilityLabel("Einstellungen")
-                .opacity(cam.videoRecording ? 0 : 1)
+            barButton("ellipsis", on: showTools) {
+                menu = nil
+                showControls = false
+                showTools.toggle()
+            }
+            .accessibilityLabel("Werkzeuge")
+            .opacity(cam.videoRecording ? 0 : 1)
         }
     }
 
-    /// Ein Wert in der Mitte: Wertung beim Foto, Format und Zeit beim Video
+    private func barButton(_ symbol: String?, text: String? = nil, chevron: Bool = false, on: Bool,
+                           _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                if let symbol { Image(systemName: symbol).font(.system(size: 17, weight: .regular)) }
+                if let text {
+                    Text(text)
+                        .font(.system(size: 16, weight: .semibold))
+                        .monospacedDigit()
+                }
+                if chevron {
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 11, weight: .bold))
+                        .rotationEffect(.degrees(on ? 180 : 0))
+                }
+            }
+            .foregroundStyle(on ? Palette.acc : Palette.ink)
+            .padding(.horizontal, 12)
+            .frame(minWidth: 44, minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PressStyle())
+    }
+
+    /// Format, Ausrichtung und RAW
+    private var formatPanel: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Seitenverhältnis")
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(Palette.mut)
+            HStack(spacing: 8) {
+                ForEach(AspectRatio.allCases) { a in
+                    let on = cam.aspect == a
+                    Button { cam.setAspect(a) } label: {
+                        VStack(spacing: 6) {
+                            RoundedRectangle(cornerRadius: 3)
+                                .stroke(on ? Palette.acc : Palette.sec, lineWidth: 1.5)
+                                .frame(width: 22 * min(1, a.value / 0.75), height: 22 / max(a.value, 0.75) * 0.75 + 6)
+                                .frame(height: 34)
+                            Text(a.rawValue)
+                                .font(.system(size: 13, weight: .semibold))
+                                .monospacedDigit()
+                                .foregroundStyle(on ? Palette.acc : Palette.ink)
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 64)
+                        .background(on ? Palette.s2 : .clear, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    }
+                    .buttonStyle(PressStyle())
+                }
+            }
+            if cam.rawSupported {
+                HStack {
+                    Text("RAW")
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(Palette.ink)
+                    Spacer()
+                    Picker("RAW", selection: Binding(get: { cam.raw }, set: { if $0 != cam.raw { cam.toggleRAW() } })) {
+                        Text("Aus").tag(false)
+                        Text("An").tag(true)
+                    }
+                    .pickerStyle(.segmented)
+                    .frame(width: 140)
+                }
+            }
+        }
+        .padding(16)
+        .frame(width: 300)
+        .background(Palette.s1.opacity(0.96), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(Palette.line))
+    }
+
+    /// Belichtungsleiste: Automatik, Zeit, ISO, Korrektur mit Skala
+    private var exposureStrip: some View {
+        VStack(spacing: 12) {
+            HStack(spacing: 16) {
+                Button { cam.setAuto() } label: {
+                    Text("AUTO")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(cam.manual ? Palette.mut : Palette.acc)
+                }
+                Rectangle().fill(Palette.line).frame(width: 1, height: 16)
+                Button { param = .shutter; showControls = true; menu = nil } label: {
+                    Text(Fmt.shutter(cam.shutter)).monospacedDigit()
+                }
+                Button { param = .iso; showControls = true; menu = nil } label: {
+                    Text("ISO \(Int(cam.iso.rounded()))").monospacedDigit()
+                }
+                Text(Fmt.signed(Double(cam.bias)))
+                    .monospacedDigit()
+                    .foregroundStyle(abs(cam.bias) > 0.05 ? Palette.acc : Palette.ink)
+            }
+            .font(.system(size: 15, weight: .medium))
+            .foregroundStyle(Palette.ink)
+            RulerSlider(value: Binding(get: { Double(cam.bias) }, set: { cam.setBias(Float(($0 * 10).rounded() / 10)) }),
+                        range: -2...2, step: 0.1)
+                .frame(height: 36)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .frame(width: 320)
+        .background(Palette.s1.opacity(0.96), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(Palette.line))
+    }
+
+    /// Ein Wert in der Mitte beim Video: Format und Zeit
     @ViewBuilder
     private var statusPill: some View {
         HStack(spacing: 8) {
-            if cam.mode.isVideo {
-                if cam.videoRecording {
-                    Circle().fill(Palette.rec).frame(width: 8, height: 8)
-                    Text(VideoScreen.time(cam.videoTime))
-                        .monospacedDigit()
-                        .contentTransition(.numericText())
-                    if settings.videoHUD != "Minimal" {
-                        AudioBar(level: cam.audioLevel)
-                    }
-                } else {
-                    Text(cam.activeQuality.label)
-                        .monospacedDigit()
-                    if settings.videoHUD != "Minimal", let m = cam.storageMinutes {
-                        Text("\(m) min frei")
-                            .foregroundStyle(Palette.mut)
-                    }
-                }
-            } else {
-                Text(Fmt.score(cam.liveScore))
+            if cam.videoRecording {
+                Circle().fill(Palette.rec).frame(width: 8, height: 8)
+                Text(VideoScreen.time(cam.videoTime))
                     .monospacedDigit()
                     .contentTransition(.numericText())
-                    .animation(.easeOut(duration: 0.25), value: cam.liveScore)
-                    .accessibilityLabel("Bildwertung")
+                if settings.videoHUD != "Minimal" {
+                    AudioBar(level: cam.audioLevel)
+                }
+            } else if settings.videoHUD != "Minimal", let m = cam.storageMinutes {
+                Text("\(m) min frei")
+                    .foregroundStyle(Palette.mut)
             }
         }
         .font(.system(size: 14, weight: .medium))
@@ -161,6 +310,128 @@ struct CameraScreen: View {
         .frame(height: 36)
         .glass(Capsule(), tint: cam.videoRecording ? Palette.rec.opacity(0.25) : nil)
         .animation(.easeOut(duration: 0.2), value: cam.videoRecording)
+    }
+
+    /// Motiv und Zustand oben im Sucher
+    private var subjectPill: some View {
+        let ready = cam.aligned
+        let state: String = {
+            if cam.guide == .scanning { return "Sucht" }
+            if ready { return "Bereit" }
+            if cam.guide == .guiding { return "Ausrichten" }
+            return Fmt.score(cam.liveScore)
+        }()
+        return HStack(spacing: 8) {
+            Text(cam.subject ?? cam.mode.rawValue)
+                .lineLimit(1)
+            Rectangle().fill(Palette.ink.opacity(0.3)).frame(width: 1, height: 14)
+            Text(state)
+                .monospacedDigit()
+                .foregroundStyle(ready ? Palette.acc : Palette.sec)
+                .contentTransition(.numericText())
+        }
+        .font(.system(size: 14, weight: .medium))
+        .foregroundStyle(Palette.ink)
+        .padding(.horizontal, 14)
+        .frame(height: 32)
+        .background(Color.black.opacity(0.55), in: Capsule())
+        .animation(.easeOut(duration: 0.2), value: state)
+        .animation(.easeOut(duration: 0.2), value: cam.subject)
+    }
+
+    /// Anweisung unter dem Sucher, tippbar wenn sie etwas auslöst
+    private var hintLine: some View {
+        let c = coach
+        let label: String
+        var tappable = true
+        var done = false
+        switch c {
+        case .text(let t): label = t; tappable = false
+        case .scan(let t): label = t
+        case .lens(_, let t): label = t
+        case .zoom(let t): label = t
+        case .exposure(let t): label = t
+        case .done(let t): label = t; tappable = false; done = cam.aligned
+        }
+        return Button {
+            switch c {
+            case .lens(let l, _): cam.selectLens(l)
+            case .zoom: cam.applySettings()
+            case .exposure: cam.applyAdvice()
+            case .scan: cam.scan()
+            default: break
+            }
+        } label: {
+            HStack(spacing: 8) {
+                if cam.mode.guided && !cam.mode.isVideo && cam.guide == .idle && cam.userFrame == nil {
+                    Image(systemName: "viewfinder")
+                        .font(.system(size: 15))
+                        .foregroundStyle(Palette.mut)
+                }
+                Text(label)
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
+            .font(.system(size: 15, weight: .medium))
+            .foregroundStyle(done ? Palette.acc : tappable ? Palette.ink : Palette.sec)
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PressStyle())
+        .disabled(!tappable)
+        .animation(.easeOut(duration: 0.2), value: label)
+    }
+
+    /// Schnellzugriff wenn die Werkzeuge zu sind: Timer, Rollen, eigener Rahmen
+    private var iconRow: some View {
+        HStack(spacing: 8) {
+            if !cam.mode.isVideo && cam.mode != .booth && cam.mode != .text {
+                rowIcon(cam.timer > 0 ? "timer" : "timer", label: cam.timer > 0 ? "\(cam.timer) s" : nil, on: cam.timer > 0) {
+                    cam.timer = cam.timer == 0 ? 3 : cam.timer == 3 ? 10 : 0
+                }
+                .accessibilityLabel("Selbstauslöser")
+            }
+            if !cam.mode.isVideo {
+                rowIcon("figure.stand", label: cam.mode == .pose ? cam.pose?.name : nil, on: cam.mode == .pose) { showPoses = true }
+                    .accessibilityLabel("Rollen")
+            }
+            if cam.mode.isVideo || [.macro, .food, .pet, .longExposure, .double, .clone, .text].contains(cam.mode) {
+                ForEach(tools.prefix(3)) { t in
+                    rowIcon(t.icon, label: t.value, on: t.active) { showTools = true; openTool = t.id }
+                }
+            }
+        }
+        .frame(height: 48)
+    }
+
+    private func rowIcon(_ symbol: String, label: String? = nil, on: Bool, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Image(systemName: symbol).font(.system(size: 17))
+                if let label {
+                    Text(label)
+                        .font(.system(size: 13, weight: .medium))
+                        .lineLimit(1)
+                        .frame(maxWidth: 120)
+                }
+            }
+            .foregroundStyle(on ? Palette.acc : Palette.sec)
+            .padding(.horizontal, label == nil ? 0 : 14)
+            .frame(minWidth: 44, minHeight: 44)
+            .background(Palette.s1, in: Capsule())
+        }
+        .buttonStyle(PressStyle())
+    }
+
+    /// Weiße Sprechblase über dem Auslöser
+    private var calloutText: String? {
+        if cam.mode.isVideo || cam.countdown != nil || cam.recording != nil || showTools || showControls { return nil }
+        if cam.aligned && !settings.autoCapture { return "Jetzt auslösen" }
+        if cam.mode == .auto && cam.userFrame == nil && (cam.guide == .idle || cam.guide == .weak || cam.guide == .lost) && !settings.autoScan {
+            return "Zum Scannen tippen"
+        }
+        return nil
     }
 
     // MARK: Werkzeuge je Modus
@@ -277,6 +548,7 @@ struct CameraScreen: View {
                           kind: .slider(-2...2, Double(cam.bias), { Fmt.signed($0) }, { cam.setBias(Float(($0 * 10).rounded() / 10)) })))
             t.append(Tool(id: "Profi", icon: "slider.horizontal.3", active: cam.manual, kind: .action({ showControls = true })))
         }
+        t.append(Tool(id: "Einstellungen", icon: "gearshape", kind: .action({ showTools = false; showSettings = true })))
         return t
     }
 
@@ -410,6 +682,14 @@ struct CameraScreen: View {
                     .allowsHitTesting(false)
             }
 
+            if let r = drawRect {
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .stroke(Palette.acc, style: StrokeStyle(lineWidth: 2, dash: [8, 6]))
+                    .frame(width: r.width * size.width, height: r.height * size.height)
+                    .position(x: r.midX * size.width, y: r.midY * size.height)
+                    .allowsHitTesting(false)
+            }
+
             if let f = focusPoint {
                 RoundedRectangle(cornerRadius: 4)
                     .stroke(Palette.acc, lineWidth: 1.5)
@@ -424,12 +704,8 @@ struct CameraScreen: View {
                     SceneCard(plan: plan, index: cam.sceneIndex, hint: cam.sceneHint,
                               progress: cam.videoRecording ? min(1, cam.videoTime / plan.shots[cam.sceneIndex].seconds) : nil,
                               skip: { cam.skipShot() }, cancel: { cam.cancelScene() })
-                } else {
-                HStack(alignment: .top) {
-                    Spacer()
-                    coachPill
-                    Spacer()
-                }
+                } else if !cam.mode.isVideo && cam.mode.guided {
+                    subjectPill
                 }
                 if let t = cam.toast {
                     Text(t)
@@ -482,8 +758,21 @@ struct CameraScreen: View {
                     .frame(height: 32)
                     .glass(Capsule())
                 }
-                lensRow
-                    .opacity(cam.videoRecording && settings.videoHUD == "Minimal" ? 0 : 1)
+                HStack(spacing: 8) {
+                    lensRow
+                    if !cam.videoRecording {
+                        Button { cam.switchCamera() } label: {
+                            Image(systemName: "arrow.triangle.2.circlepath")
+                                .font(.system(size: 15, weight: .medium))
+                                .foregroundStyle(Palette.ink)
+                                .frame(width: 40, height: 40)
+                                .background(Color.black.opacity(0.35), in: Circle())
+                        }
+                        .buttonStyle(PressStyle())
+                        .accessibilityLabel("Kamera wechseln")
+                    }
+                }
+                .opacity(cam.videoRecording && settings.videoHUD == "Minimal" ? 0 : 1)
             }
             .padding(12)
             .opacity(cam.denied || !hud ? 0 : 1)
@@ -494,7 +783,18 @@ struct CameraScreen: View {
         .onLongPressGesture(minimumDuration: 0.5) {
             cam.toggleAELock()
         }
+        .simultaneousGesture(DragGesture(minimumDistance: 16).onChanged { v in
+            guard cam.mode.guided, !cam.mode.isVideo, cam.mode != .pose else { return }
+            let a = CGPoint(x: v.startLocation.x / size.width, y: v.startLocation.y / size.height)
+            let b = CGPoint(x: v.location.x / size.width, y: v.location.y / size.height)
+            drawRect = CGRect(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(a.x - b.x), height: abs(a.y - b.y))
+                .intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
+        }.onEnded { _ in
+            if let r = drawRect, r.width > 0.12, r.height > 0.12 { cam.setFrame(r) }
+            drawRect = nil
+        })
         .gesture(SpatialTapGesture().onEnded { v in
+            if menu != nil { menu = nil; return }
             let p = CGPoint(x: v.location.x / size.width, y: v.location.y / size.height)
             cam.focusTap(at: p)
             if cam.mode == .cinema { cam.setCinemaFocus(p) }
@@ -649,7 +949,7 @@ struct CameraScreen: View {
             }
         }
         .padding(4)
-        .glass(Capsule())
+        .background(Color.black.opacity(0.35), in: Capsule())
         .animation(.easeOut(duration: 0.15), value: cam.zoom)
     }
 
@@ -946,15 +1246,33 @@ struct CameraScreen: View {
                             .onChanged { _ in cam.setRampSlow(true) }
                             .onEnded { _ in cam.setRampSlow(false) })
                         .accessibilityLabel("Gedrückt halten für Zeitlupe")
+                } else if cam.userFrame != nil {
+                    roundAction("xmark", tint: Palette.s2, fg: Palette.ink) { cam.clearFrame() }
+                        .accessibilityLabel("Eigenen Rahmen entfernen")
+                } else if cam.mode.guided && !cam.mode.isVideo && cam.mode != .pose {
+                    roundAction(cam.guide == .guiding || cam.guide == .weak || cam.guide == .lost ? "arrow.clockwise" : "sparkles",
+                                tint: Palette.acc.opacity(cam.guide == .scanning ? 0.5 : 0.22), fg: Palette.acc) { cam.scan() }
+                        .accessibilityLabel("Szene scannen")
+                } else if cam.mode == .pose {
+                    roundAction("figure.stand", tint: Palette.s2, fg: Palette.ink) { showPoses = true }
+                        .accessibilityLabel("Rollen")
                 } else {
-                    GlassIcon(symbol: "arrow.triangle.2.circlepath", size: 48) { cam.switchCamera() }
-                        .accessibilityLabel("Kamera wechseln")
-                        .opacity(cam.videoRecording ? 0 : 1)
-                        .disabled(cam.videoRecording)
+                    Color.clear.frame(width: 52, height: 52)
                 }
             }
                 .frame(maxWidth: .infinity, alignment: .trailing)
         }
+    }
+
+    private func roundAction(_ symbol: String, tint: Color, fg: Color, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 19, weight: .medium))
+                .foregroundStyle(fg)
+                .frame(width: 52, height: 52)
+                .background(tint, in: Circle())
+        }
+        .buttonStyle(PressStyle())
     }
 
     private var deniedView: some View {
