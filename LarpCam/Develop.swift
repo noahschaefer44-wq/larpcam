@@ -82,17 +82,29 @@ enum Develop {
                 kCIInputRadiusKey: p.motion * m * 0.03, kCIInputAngleKey: 0
             ]).cropped(to: e)
         }
-        if p.glow > 0 {
-            let bright = toneCurve(img, [(0, 0), (0.55, 0), (0.75, 0.25), (0.9, 0.7), (1, 1)])
-                .clampedToExtent().applyingGaussianBlur(sigma: m * 0.03).cropped(to: e)
-            let scaled = scale(bright, r: p.glow * 0.8, g: p.glow * 0.8, b: p.glow * 0.8)
-            img = scaled.applyingFilter("CIScreenBlendMode", parameters: [kCIInputBackgroundImageKey: img])
-        }
-        if p.halation > 0 {
-            let bright = toneCurve(img, [(0, 0), (0.7, 0), (0.85, 0.3), (0.95, 0.8), (1, 1)])
-                .clampedToExtent().applyingGaussianBlur(sigma: m * 0.012).cropped(to: e)
-            let red = scale(bright, r: p.halation * 0.9, g: p.halation * 0.28, b: p.halation * 0.1)
-            img = red.applyingFilter("CIAdditionCompositing", parameters: [kCIInputBackgroundImageKey: img])
+        if p.glow > 0 || p.halation > 0 {
+            // Maske nur der hellsten Stellen: Helligkeit über 0,75 (linear), weich auf 0…1 gestreckt
+            let mask = img.applyingFilter("CIColorMatrix", parameters: [
+                "inputRVector": CIVector(x: 0.2126, y: 0.7152, z: 0.0722, w: 0),
+                "inputGVector": CIVector(x: 0.2126, y: 0.7152, z: 0.0722, w: 0),
+                "inputBVector": CIVector(x: 0.2126, y: 0.7152, z: 0.0722, w: 0),
+                "inputAVector": CIVector(x: 0, y: 0, z: 0, w: 1),
+                "inputBiasVector": CIVector(x: -0.75, y: -0.75, z: -0.75, w: 0)
+            ])
+            .applyingFilter("CIColorClamp", parameters: ["inputMinComponents": CIVector(x: 0, y: 0, z: 0, w: 1),
+                                                         "inputMaxComponents": CIVector(x: 0.25, y: 0.25, z: 0.25, w: 1)])
+            if p.glow > 0 {
+                let soft = mask.clampedToExtent().applyingGaussianBlur(sigma: m * 0.03).cropped(to: e)
+                let k = p.glow * 0.6 // Maske reicht bis 0,25, also höchstens +0,15
+                img = scale(soft, r: k, g: k, b: k).applyingFilter("CIScreenBlendMode", parameters: [kCIInputBackgroundImageKey: img])
+            }
+            if p.halation > 0 {
+                // roter Saum um Lichter wie bei Film ohne Lichthofschutzschicht
+                let soft = mask.clampedToExtent().applyingGaussianBlur(sigma: m * 0.008).cropped(to: e)
+                let k = p.halation * 0.9
+                let red = scale(soft, r: k, g: k * 0.3, b: k * 0.12)
+                img = red.applyingFilter("CIScreenBlendMode", parameters: [kCIInputBackgroundImageKey: img])
+            }
         }
         if p.leak > 0 {
             let a = CIFilter(name: "CIRadialGradient", parameters: [

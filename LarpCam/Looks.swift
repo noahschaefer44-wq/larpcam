@@ -74,7 +74,7 @@ struct LookRecipe: Identifiable {
         LookRecipe(name: "Nacht", look: .night, curve: [0.01, 0.235, 0.49, 0.77, 0.985], vibrance: -0.05,
                    shadowHue: 205, shadowAmt: 0.18, grain: 0.1, halation: 0.12, levels: 0.6),
         // Schwarzweiß
-        LookRecipe(name: "Mono", look: .mono, curve: [0, 0.21, 0.5, 0.8, 1], grain: 0.08, vignette: 0.05, levels: 1),
+        LookRecipe(name: "Mono", look: .mono, curve: [0, 0.19, 0.465, 0.785, 1], grain: 0.08, vignette: 0.05, levels: 1),
         LookRecipe(name: "Silber", look: .silver, curve: [0.025, 0.25, 0.51, 0.765, 0.975], grain: 0.1, levels: 0.8),
         LookRecipe(name: "Presse", look: .mono, curve: [0, 0.17, 0.5, 0.84, 1], grain: 0.22, vignette: 0.08, levels: 1),
         LookRecipe(name: "Rauch", look: .silver, curve: [0.08, 0.29, 0.5, 0.72, 0.92], grain: 0.14, levels: 0.6)

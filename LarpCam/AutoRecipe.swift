@@ -151,7 +151,7 @@ enum AutoRecipe {
 
         let night = (has(labels, ["night", "fireworks", "concert", "nightclub", "neon"], min: 0.3) && st.p50 < 0.32)
             || (st.p50 < 0.14 && st.p95 > 0.5)
-        let sunset = has(labels, ["sunset", "sunrise", "dusk", "sun"]) || (st.warmShare > 0.25 && st.p95 > 0.7 && !has(labels, ["interior", "room", "indoor"]))
+        let sunset = has(labels, ["sunset", "sunrise", "dusk"], min: 0.25)
         let food = has(labels, ["food", "dessert", "drink", "meal", "baked", "fruit", "coffee", "cake", "pizza", "sushi"])
         let flowers = has(labels, ["flower", "blossom", "garden"])
         let plants = has(labels, ["plant", "tree", "foliage", "leaf", "forest", "grass"])
