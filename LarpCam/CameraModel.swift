@@ -168,6 +168,12 @@ final class CameraModel: NSObject, ObservableObject {
     private var filter = PlanFilter()
     private let sequence = VNSequenceRequestHandler()
     private var tracker: VNTrackObjectRequest?
+    private var lastScanFrame: CFTimeInterval = 0
+    /// Rahmen relativ zum verfolgten Motiv: Versatz und Größe in Motiv-Einheiten
+    private var frameRel = CGRect(x: 0, y: 0, width: 1, height: 1)
+    /// Ziel wurde über die Führung erreicht (nicht schon beim Scan): nur dann automatisch auslösen
+    private var earnedReach = false
+    private var earnedMain = false
     private var guideAspect: CGFloat = 0.75
     private var trackScale: CGFloat = 1
     private var vis = Composer.full
@@ -634,11 +640,13 @@ final class CameraModel: NSObject, ObservableObject {
         else if aligned && (s < 0.78 || !ready) { aligned = false }
 
         // Automatisch auslösen, wenn alles eine Weile passt
-        if settings.autoCapture && aligned && !busyCapture && Date() > cooldownUntil {
+        let steady = steadySince.map { Date().timeIntervalSince($0) > 0.4 } ?? false
+        let earned = mode == .pose || earnedMain
+        if settings.autoCapture && aligned && earned && steady && !busyCapture && Date() > cooldownUntil {
             if reachedSince == nil { reachedSince = Date() }
             let t = Date().timeIntervalSince(reachedSince!)
-            autoShot = min(1, t / 0.7)
-            if t >= 0.7 {
+            autoShot = min(1, t / 1.0)
+            if t >= 1.0 {
                 reachedSince = nil
                 autoShot = 0
                 cooldownUntil = Date().addingTimeInterval(2.5)
@@ -762,8 +770,12 @@ final class CameraModel: NSObject, ObservableObject {
 
         // 1 Scan: einmal das beste Bild suchen und festhalten
         if scanRequested {
-            scanFrames.append(Composer.downscaled(visImage, maxSide: 512))
-            if scanFrames.count >= 3 {
+            // Über gut eine Sekunde sammeln, nur ruhige Bilder zählen
+            if now - lastScanFrame > 0.18 {
+                lastScanFrame = now
+                scanFrames.append(Composer.downscaled(visImage, maxSide: 512))
+            }
+            if scanFrames.count >= 6 {
                 scanRequested = false
                 let frames = scanFrames
                 scanFrames = []
@@ -775,15 +787,14 @@ final class CameraModel: NSObject, ObservableObject {
         var state = guideState
         if state == .guiding, frameRect != nil {
             if let tb = track(pb) {
-                // Rahmen klebt an der Szene: Mitte und Größe vom Tracker, Seitenverhältnis bleibt das gewählte
-                let vb = toVis(tb)
-                let area = vb.width * vb.height * trackScale
-                let w = (area * guideAspect).squareRoot(), h = (area / guideAspect).squareRoot()
-                let target = CGRect(x: vb.midX - w / 2, y: vb.midY - h / 2, width: w, height: h)
+                // Rahmen klebt am Motiv: Motivbox vom Tracker, Rahmen mit festem Versatz daran
+                let sb = toVis(tb)
+                let target = CGRect(x: sb.minX + frameRel.minX * sb.width, y: sb.minY + frameRel.minY * sb.height,
+                                    width: frameRel.width * sb.width, height: frameRel.height * sb.height)
                 if let old = frameRect {
-                    // kleine Zitterbewegungen des Trackers ignorieren
+                    // Zittern dämpfen, echte Bewegung sofort mitnehmen
                     let move = hypot(target.midX - old.midX, target.midY - old.midY)
-                    let k: CGFloat = move < 0.006 ? 0.0 : (move < 0.03 ? 0.45 : 0.8)
+                    let k: CGFloat = move < 0.01 ? 0.3 : (move < 0.04 ? 0.6 : 0.9)
                     frameRect = CGRect(x: old.minX + (target.minX - old.minX) * k, y: old.minY + (target.minY - old.minY) * k,
                                        width: old.width + (target.width - old.width) * k, height: old.height + (target.height - old.height) * k)
                 } else {
@@ -823,6 +834,7 @@ final class CameraModel: NSObject, ObservableObject {
             let c = p.crop
             if abs(c.midX - 0.5) < 0.04 && abs(c.midY - 0.5) < 0.04 && max(c.width, c.height) > 0.9 {
                 state = .reached
+                earnedReach = true
                 frameRect = nil
                 tracker = nil
                 smoothed = guidePlan(Composer.full)
@@ -853,7 +865,9 @@ final class CameraModel: NSObject, ObservableObject {
         }
         let currentFrame = frameRect
         let d = device
+        let earnedNow = earnedReach
         DispatchQueue.main.async {
+            self.earnedMain = earnedNow
             if self.guide != .scanning || state == .weak || state == .guiding || state == .reached {
                 if state != self.guide { self.guide = state }
             }
@@ -898,11 +912,11 @@ final class CameraModel: NSObject, ObservableObject {
     /// von der KI bewerten lassen und das beste als festen Rahmen setzen
     private func runScan(_ frames: [CIImage]) {
         guard let small = frames.last else { return }
-        // Motive aus drei Bildern: nur was in mindestens zwei davon auftaucht, gilt als stabil
+        // Motive aus sechs Bildern: nur was in den meisten davon an derselben Stelle auftaucht, gilt als stabil
         let all = frames.map { SceneAnalyzer.subjects($0) }
         let latest = all.last ?? []
         let stable = latest.filter { s in
-            all.dropLast().contains { other in other.contains { SceneAnalyzer.iou($0.box, s.box) > 0.3 } }
+            all.dropLast().filter { other in other.contains { SceneAnalyzer.iou($0.box, s.box) > 0.35 } }.count >= 3
         }
         let subjects = stable.isEmpty ? latest : stable
         let near = lastLostFrame
@@ -911,12 +925,19 @@ final class CameraModel: NSObject, ObservableObject {
         let fullScore = Aesthetics.evaluateSync(fullCG)
 
         var cands: [(CGRect, CGFloat, Bool)] = []
+        var subjectOf: [(CGRect, CGRect)] = []
         for s in subjects {
-            for c in CropEngine.ranked(s, limit: 3) where !cands.contains(where: { SceneAnalyzer.iou($0.0, c) > 0.85 }) {
+            for c in CropEngine.ranked(s, limit: 5) where !cands.contains(where: { SceneAnalyzer.iou($0.0, c) > 0.85 }) {
+                // Das Motiv muss fast ganz im Rahmen liegen und nicht am Rand kleben
+                let inter = c.intersection(s.box)
+                let inside = inter.isNull ? 0 : (inter.width * inter.height) / max(s.box.width * s.box.height, 0.0001)
+                let cx = (s.box.midX - c.minX) / c.width, cy = (s.box.midY - c.minY) / c.height
+                guard inside > 0.9, cx > 0.2, cx < 0.8, cy > 0.15, cy < 0.85 else { continue }
                 cands.append((c, CropEngine.score(c, s), s.kind != .object))
+                subjectOf.append((c, s.box))
             }
         }
-        cands = Array(cands.sorted { $0.1 > $1.1 }.prefix(8))
+        cands = Array(cands.sorted { $0.1 > $1.1 }.prefix(12))
 
         var best: (CGRect, Float, Bool)?
         if let top = cands.first?.1 {
@@ -936,7 +957,7 @@ final class CameraModel: NSObject, ObservableObject {
         var frame: CGRect?
         if subjects.isEmpty || (!hasPerson && max(full, best?.1 ?? -1) < -0.25) || (fullScore?.utility == true && !hasPerson) {
             state = .weak
-        } else if let b = best, b.1 > full + 0.05 {
+        } else if let b = best, b.1 > full + 0.05 || (b.0.width * b.0.height < 0.6 && b.1 > full - 0.05) {
             state = .guiding
             frame = b.0
         } else {
@@ -946,12 +967,15 @@ final class CameraModel: NSObject, ObservableObject {
         guideState = state
         frameRect = frame
         filter.reset()
+        earnedReach = false
         if let f = frame {
             guideAspect = max(0.2, f.width / max(f.height, 0.01))
-            // Der Tracker folgt dem Kern des Ausschnitts, der Rahmen ist etwas größer
-            let core = f.insetBy(dx: f.width * 0.15, dy: f.height * 0.15)
-            trackScale = (f.width * f.height) / max(core.width * core.height, 0.0001)
-            startTracker(toFull(core))
+            // Verfolgt wird das Motiv selbst (hat Kontur und Textur), nicht der Ausschnitt mit leerem Rand.
+            // Der Rahmen hängt mit festem Versatz und Maßstab am Motiv.
+            let sub = subjectOf.first(where: { $0.0 == f })?.1 ?? f.insetBy(dx: f.width * 0.2, dy: f.height * 0.2)
+            frameRel = CGRect(x: (f.minX - sub.minX) / sub.width, y: (f.minY - sub.minY) / sub.height,
+                              width: f.width / sub.width, height: f.height / sub.height)
+            startTracker(toFull(sub))
         } else { tracker = nil }
         DispatchQueue.main.async {
             self.guide = state
