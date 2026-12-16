@@ -140,3 +140,21 @@ struct EdgeFade: View {
                        startPoint: .leading, endPoint: .trailing)
     }
 }
+
+/// Ton-Pegel als fünf kurze Balken
+struct AudioBar: View {
+    let level: Float
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 2) {
+            ForEach(0..<5, id: \.self) { i in
+                let on = level > Float(i) / 5 + 0.02
+                RoundedRectangle(cornerRadius: 1)
+                    .fill(on ? (i == 4 ? Palette.rec : Palette.ink) : Palette.mut.opacity(0.4))
+                    .frame(width: 3, height: CGFloat(6 + i * 2))
+            }
+        }
+        .animation(.easeOut(duration: 0.1), value: level)
+        .accessibilityLabel("Ton-Pegel")
+    }
+}
