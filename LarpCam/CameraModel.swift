@@ -82,6 +82,10 @@ final class CameraModel: NSObject, ObservableObject {
     @Published var sceneRoles: [String] = []
     /// Was im Rahmen liegt, auf Deutsch, z. B. „Kaktus“
     @Published var subject: String?
+    /// Hinweis zum Rahmen (Apple Intelligence oder Vorlage)
+    @Published var scanHint: String?
+    /// Stimmung, die Apple Intelligence zur Szene vorschlägt
+    var aiLook: String?
     @Published var rgbHist: [[Float]] = []
     @Published var faceDark = false
     /// Kamerasteuerung zeigt ihr Overlay: eigene Leisten ausblenden
@@ -457,6 +461,8 @@ final class CameraModel: NSObject, ObservableObject {
         weakScene = false
         analysisQ.async { self.scanRequested = true; self.guideState = .scanning; self.scanStarted = CACurrentMediaTime() }
         DevLog.shared.log("scan", "gestartet")
+        ScanAdvisor.prewarm()
+        GAIC.shared.warmUp()
     }
 
     /// Anzeige: Kreis in der Bildmitte, Pfeil zur Mitte des Rahmens
@@ -644,7 +650,7 @@ final class CameraModel: NSObject, ObservableObject {
         // Automatisch auslösen, wenn alles eine Weile passt
         let steady = steadySince.map { Date().timeIntervalSince($0) > 0.4 } ?? false
         let earned = mode == .pose || earnedMain
-        if settings.autoCapture && aligned && earned && steady && !busyCapture && Date() > cooldownUntil {
+        if settings.autoCapture && aligned && earned && steady && !mode.isVideo && !busyCapture && Date() > cooldownUntil {
             if reachedSince == nil { reachedSince = Date() }
             let t = Date().timeIntervalSince(reachedSince!)
             autoShot = min(1, t / 1.0)
@@ -677,6 +683,7 @@ final class CameraModel: NSObject, ObservableObject {
         if settings.saveScan, mode.guided, !aligned, let c = plan?.crop, c.width < 0.92 || c.height < 0.92 {
             params.crop = c
         }
+        params.aiLook = aiLook
         if let d = device {
             params.fov = Double(d.activeFormat.videoFieldOfView)
             params.zoomFactor = Double(d.videoZoomFactor)
@@ -931,46 +938,80 @@ final class CameraModel: NSObject, ObservableObject {
         guard let fullCG = Composer.ctx.createCGImage(small, from: small.extent) else { return }
         let fullScore = Aesthetics.evaluateSync(fullCG)
 
-        var cands: [(CGRect, CGFloat, Bool)] = []
-        var subjectOf: [(CGRect, CGRect)] = []
-        for s in subjects {
-            for c in CropEngine.ranked(s, limit: 5) where !cands.contains(where: { SceneAnalyzer.iou($0.0, c) > 0.85 }) {
-                // Das Motiv muss fast ganz im Rahmen liegen und nicht am Rand kleben
-                let inter = c.intersection(s.box)
-                let inside = inter.isNull ? 0 : (inter.width * inter.height) / max(s.box.width * s.box.height, 0.0001)
-                let cx = (s.box.midX - c.minX) / c.width, cy = (s.box.midY - c.minY) / c.height
-                guard inside > 0.9, cx > 0.2, cx < 0.8, cy > 0.15, cy < 0.85 else { continue }
-                cands.append((c, CropEngine.score(c, s), s.kind != .object))
-                subjectOf.append((c, s.box))
-            }
-        }
-        cands = Array(cands.sorted { $0.1 > $1.1 }.prefix(12))
-
         var devCands: [DevLog.ScanCandidate] = []
-        var best: (CGRect, Float, Bool)?
-        if let top = cands.first?.1 {
-            for (c, rule, person) in cands {
-                let cropped = Composer.crop(small, c)
-                guard let cg = Composer.ctx.createCGImage(cropped, from: cropped.extent),
-                      let r = Aesthetics.evaluateSync(cg) else { continue }
-                var total = r.score + Float(max(-2, rule - top)) * 0.15
-                if let n = near, SceneAnalyzer.iou(n, c) > 0.3 { total += 0.15 }
-                devCands.append(DevLog.ScanCandidate(x: c.minX, y: c.minY, w: c.width, h: c.height, rule: Double(rule), score: Double(total)))
-                if best == nil || total > best!.1 { best = (c, total, person) }
-            }
-        }
-
-        let hasPerson = subjects.contains { $0.kind != .object }
-        let full = fullScore?.score ?? 0
         var state: Guide
         var frame: CGRect?
-        if subjects.isEmpty || (!hasPerson && max(full, best?.1 ?? -1) < -0.25) || (fullScore?.utility == true && !hasPerson) {
-            state = .weak
-        } else if let b = best, b.1 > full + 0.05 || (b.0.width * b.0.height < 0.6 && b.1 > full - 0.05) {
-            state = .guiding
-            frame = b.0
+        var frameSubject: CGRect?
+        var hint: String?
+        var aiLook: String?
+        let hasPerson = subjects.contains { $0.kind != .object }
+        let full = fullScore?.score ?? 0
+        let tooWeak = subjects.isEmpty || (fullScore?.utility == true && !hasPerson)
+
+        var brain = subjects.map { ScanBrain.Subject(box: $0.box, kind: $0.kind, name: nil) }
+        if GAIC.shared.available, !tooWeak, let ranked = ScanBrain.rank(small, subjects: brain) {
+            // GAIC bewertet, Apple Intelligence wählt das Motiv und spricht, die Regeln entscheiden
+            ScanBrain.name(&brain, in: small)
+            let labels = AutoRecipe.classify(small).prefix(6).map { $0.0 }
+            let style = HintStyle(rawValue: settings.hintStyle) ?? .reason
+            let top = ranked.cands.max { $0.score < $1.score }
+            let ai = ScanAdvisor.ask(subjects: brain, labels: Array(labels), best: top, full: ranked.full, style: style)
+            var d = ScanBrain.decide(ranked, preferred: ai?.subject)
+            if let n = near, let alt = ranked.cands.filter({ SceneAnalyzer.iou($0.rect, n) > 0.4 }).max(by: { $0.score < $1.score }),
+               let f = d.frame, alt.score >= (ranked.cands.first { $0.rect == f }?.score ?? 0) - 0.3 * ranked.spread {
+                d.frame = alt.rect   // nach verlorenem Rahmen den alten Ort bevorzugen
+            }
+            frame = d.frame
+            frameSubject = d.subject.map { brain[$0].box }
+            hint = frame == nil ? nil : (ai?.hint ?? ScanBrain.fallbackHint(frame: frame, subject: d.subject.map { brain[$0] }, style: style))
+            aiLook = ai?.look
+            state = frame == nil ? .reached : .guiding
+            devCands = ranked.cands.sorted { $0.score > $1.score }.prefix(40).map {
+                DevLog.ScanCandidate(x: $0.rect.minX, y: $0.rect.minY, w: $0.rect.width, h: $0.rect.height, rule: 0, score: Double($0.score))
+            }
+            DevLog.shared.log("gaic", "\(ranked.cands.count) Ausschnitte in \(Int(ranked.ms)) ms, ganzes Bild \(String(format: "%.2f", ranked.full)), bester \(String(format: "%.2f", top?.score ?? 0)), Streuung \(String(format: "%.2f", ranked.spread))")
+            if let ai {
+                DevLog.shared.log("ki", "Apple Intelligence in \(Int(ai.ms)) ms: Motiv \(ai.subject.map(String.init) ?? "–") (\(ai.subject.flatMap { brain[$0].name } ?? "?")), Look \(ai.look ?? "–"), Hinweis „\(ai.hint ?? "")“")
+            } else {
+                DevLog.shared.log("ki", "ohne Apple Intelligence")
+            }
+            if let n = d.aiNote { DevLog.shared.log("regel", n) }
         } else {
-            state = .reached
+            var cands: [(CGRect, CGFloat, Bool)] = []
+            var subjectOf: [(CGRect, CGRect)] = []
+            for s in subjects {
+                for c in CropEngine.ranked(s, limit: 5) where !cands.contains(where: { SceneAnalyzer.iou($0.0, c) > 0.85 }) {
+                    let inter = c.intersection(s.box)
+                    let inside = inter.isNull ? 0 : (inter.width * inter.height) / max(s.box.width * s.box.height, 0.0001)
+                    let cx = (s.box.midX - c.minX) / c.width, cy = (s.box.midY - c.minY) / c.height
+                    guard inside > 0.9, cx > 0.2, cx < 0.8, cy > 0.15, cy < 0.85 else { continue }
+                    cands.append((c, CropEngine.score(c, s), s.kind != .object))
+                    subjectOf.append((c, s.box))
+                }
+            }
+            cands = Array(cands.sorted { $0.1 > $1.1 }.prefix(12))
+            var best: (CGRect, Float, Bool)?
+            if let top = cands.first?.1 {
+                for (c, rule, person) in cands {
+                    let cropped = Composer.crop(small, c)
+                    guard let cg = Composer.ctx.createCGImage(cropped, from: cropped.extent),
+                          let r = Aesthetics.evaluateSync(cg) else { continue }
+                    var total = r.score + Float(max(-2, rule - top)) * 0.15
+                    if let n = near, SceneAnalyzer.iou(n, c) > 0.3 { total += 0.15 }
+                    devCands.append(DevLog.ScanCandidate(x: c.minX, y: c.minY, w: c.width, h: c.height, rule: Double(rule), score: Double(total)))
+                    if best == nil || total > best!.1 { best = (c, total, person) }
+                }
+            }
+            if subjects.isEmpty || (!hasPerson && max(full, best?.1 ?? -1) < -0.25) || (fullScore?.utility == true && !hasPerson) {
+                state = .weak
+            } else if let b = best, b.1 > full + 0.05 || (b.0.width * b.0.height < 0.6 && b.1 > full - 0.05) {
+                state = .guiding
+                frame = b.0
+                frameSubject = subjectOf.first(where: { $0.0 == b.0 })?.1
+                hint = ScanBrain.fallbackHint(frame: frame, subject: nil, style: HintStyle(rawValue: settings.hintStyle) ?? .reason)
+            } else {
+                state = .reached
+            }
         }
 
         if DevLog.enabled {
@@ -993,12 +1034,15 @@ final class CameraModel: NSObject, ObservableObject {
             guideAspect = max(0.2, f.width / max(f.height, 0.01))
             // Verfolgt wird das Motiv selbst (hat Kontur und Textur), nicht der Ausschnitt mit leerem Rand.
             // Der Rahmen hängt mit festem Versatz und Maßstab am Motiv.
-            let sub = subjectOf.first(where: { $0.0 == f })?.1 ?? f.insetBy(dx: f.width * 0.2, dy: f.height * 0.2)
+            let sub = frameSubject ?? f.insetBy(dx: f.width * 0.2, dy: f.height * 0.2)
             frameRel = CGRect(x: (f.minX - sub.minX) / sub.width, y: (f.minY - sub.minY) / sub.height,
                               width: f.width / sub.width, height: f.height / sub.height)
             startTracker(toFull(sub))
         } else { tracker = nil }
+        let hintCopy = hint, lookCopy = aiLook
         DispatchQueue.main.async {
+            self.scanHint = hintCopy
+            self.aiLook = lookCopy
             self.guide = state
             self.weakScene = state == .weak
             self.plan = frame.map { self.guidePlan($0) } ?? (state == .reached ? self.guidePlan(Composer.full) : nil)

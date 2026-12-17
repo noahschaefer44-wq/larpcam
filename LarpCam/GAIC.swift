@@ -165,17 +165,20 @@ final class GAIC {
         return out
     }
 
-    /// Kandidaten in festem Seitenverhältnis (Breite/Höhe in Bildpixeln), von 35 % bis 100 % Fläche
-    static func anchors(aspect: CGFloat, imageAspect: CGFloat, steps: Int = 9, positions: Int = 7) -> [CGRect] {
+    /// Kandidaten in festem Seitenverhältnis (Breite/Höhe in Bildpixeln), Kantenlänge 100 % bis `minEdge`.
+    /// Der erste Kandidat ist immer der größte mittige (bei gleichem Verhältnis: das ganze Bild).
+    static func anchors(aspect: CGFloat, imageAspect: CGFloat, steps: Int = 9, minEdge: CGFloat = 0.6, positions: Int = 7) -> [CGRect] {
         var out: [CGRect] = []
         // relative Breite und Höhe für das Ziel-Seitenverhältnis bei voller Größe
         var fw: CGFloat = 1, fh: CGFloat = imageAspect / aspect
         if fh > 1 { fh = 1; fw = aspect / imageAspect }
         for s in 0..<steps {
-            let k = 1 - CGFloat(s) * (1 - 0.6) / CGFloat(steps - 1)   // Kantenlänge 100 % … 60 %
+            let k = 1 - CGFloat(s) * (1 - minEdge) / CGFloat(steps - 1)
             let w = fw * k, h = fh * k
             let nx = w > 0.999 ? 1 : positions, ny = h > 0.999 ? 1 : positions
+            if s == 0 { out.append(CGRect(x: (1 - w) / 2, y: (1 - h) / 2, width: w, height: h)) }
             for i in 0..<nx { for j in 0..<ny {
+                if s == 0 && (nx == 1 || i == nx / 2) && (ny == 1 || j == ny / 2) { continue }
                 let x = nx == 1 ? (1 - w) / 2 : (1 - w) * CGFloat(i) / CGFloat(nx - 1)
                 let y = ny == 1 ? (1 - h) / 2 : (1 - h) * CGFloat(j) / CGFloat(ny - 1)
                 out.append(CGRect(x: x, y: y, width: w, height: h))

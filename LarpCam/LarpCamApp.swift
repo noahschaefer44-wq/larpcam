@@ -5,6 +5,7 @@ struct LarpCamApp: App {
     init() {
         Typo.register()
         ModelKit.shared.warmUp()
+        GAIC.shared.warmUp()
     }
 
     var body: some Scene {

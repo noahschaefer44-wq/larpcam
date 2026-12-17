@@ -86,6 +86,7 @@ final class AppSettings: ObservableObject {
     @Published var alsoPhotos: Bool { didSet { d.set(alsoPhotos, forKey: "alsoPhotos") } }
     @Published var keepRAW: Bool { didSet { d.set(keepRAW, forKey: "keepRAW") } }
     @Published var developFrame: String { didSet { d.set(developFrame, forKey: "developFrame") } }
+    @Published var hintStyle: String { didSet { d.set(hintStyle, forKey: "hintStyle") } }
 
     init() {
         d.register(defaults: ["aiMode": "ensemble", "autoScan": false, "autoCapture": true, "autoZoom": true,
@@ -97,7 +98,7 @@ final class AppSettings: ObservableObject {
                               "shutterSound": "System", "disposableDay": "", "disposableUsed": 0,
                               "voice": false, "rgbHistogram": true, "videoQuality": "2160p60", "videoHUD": "Standard",
                               "videoStab": true, "videoAudio": true, "videoFollow": true, "videoTips": true, "timelapseEvery": 15, "speedRamp": false, "scannedRecipe": "", "challengeDone": "",
-                              "captionStyle": "Editorial", "suggestPoses": true, "saveScan": true, "alsoPhotos": false, "keepRAW": true, "developFrame": "Daten"])
+                              "captionStyle": "Editorial", "suggestPoses": true, "saveScan": true, "alsoPhotos": false, "keepRAW": true, "developFrame": "Daten", "hintStyle": "Mit Grund"])
         onboarded = d.bool(forKey: "onboarded")
         aiMode = AIMode(rawValue: d.string(forKey: "aiMode") ?? "") ?? .ensemble
         // Ab 3.1: Scan nur auf Knopfdruck, danach zoomt und löst LarpCam selbst aus
@@ -150,6 +151,7 @@ final class AppSettings: ObservableObject {
         alsoPhotos = d.bool(forKey: "alsoPhotos")
         keepRAW = d.bool(forKey: "keepRAW")
         developFrame = d.string(forKey: "developFrame") ?? "Daten"
+        hintStyle = d.string(forKey: "hintStyle") ?? "Mit Grund"
     }
 
     /// Für Hintergrund-Threads: direkt aus UserDefaults
@@ -176,6 +178,9 @@ struct SettingsScreen: View {
                     Toggle("Wasserwaage", isOn: $s.showLevel)
                     Picker("Auslöserton", selection: $s.shutterSound) {
                         ForEach(SoundKit.shutters, id: \.self) { Text($0).tag($0) }
+                    }
+                    Picker("Hinweise", selection: $s.hintStyle) {
+                        ForEach(HintStyle.allCases) { Text($0.rawValue).tag($0.rawValue) }
                     }
                     Toggle("Rollen vorschlagen", isOn: $s.suggestPoses)
                     Toggle("Scan speichern", isOn: $s.saveScan)

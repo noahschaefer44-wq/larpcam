@@ -882,7 +882,7 @@ struct CameraScreen: View {
             var dir: [String] = []
             if dx > 0.035 { dir.append("rechts") } else if dx < -0.035 { dir.append("links") }
             if dy > 0.035 { dir.append("tiefer") } else if dy < -0.035 { dir.append("höher") }
-            if !dir.isEmpty { return .text("Zum Rahmen: " + dir.joined(separator: " und ")) }
+            if !dir.isEmpty { return .text(cam.scanHint ?? "Zum Rahmen: " + dir.joined(separator: " und ")) }
             if p.zoom > 1.08 {
                 if settings.autoZoom { return .text("Zoomt rein") }
                 let target = cam.zoom * p.zoom
@@ -1259,7 +1259,7 @@ struct CameraScreen: View {
                 } else if cam.userFrame != nil {
                     roundAction("xmark", tint: Palette.s2, fg: Palette.ink) { cam.clearFrame() }
                         .accessibilityLabel("Eigenen Rahmen entfernen")
-                } else if cam.mode.guided && !cam.mode.isVideo && cam.mode != .pose {
+                } else if (cam.mode.guided || cam.mode == .macro) && !cam.videoRecording {
                     roundAction(cam.guide == .guiding || cam.guide == .weak || cam.guide == .lost ? "arrow.clockwise" : "sparkles",
                                 tint: Palette.acc.opacity(cam.guide == .scanning ? 0.5 : 0.22), fg: Palette.acc) { cam.scan() }
                         .accessibilityLabel("Szene scannen")

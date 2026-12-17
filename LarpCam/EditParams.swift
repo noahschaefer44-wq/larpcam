@@ -136,6 +136,8 @@ struct EditParams: Codable, Equatable {
     /// Look, den die Automatik gewählt hat (zum Lernen, welcher stattdessen behalten wird)
     var autoLook: String?
     var autoLabels: [String]?
+    /// Stimmung, die Apple Intelligence beim Scan vorgeschlagen hat
+    var aiLook: String?
 
     /// Setzt einen Look als Startpunkt, alle Werte bleiben danach einstellbar
     mutating func apply(_ l: FilmLook) {

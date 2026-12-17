@@ -411,9 +411,16 @@ final class GAICTests: XCTestCase {
             print("GAIC keine Referenz"); return
         }
         XCTAssertTrue(GAIC.shared.available, "GAIC-Modelle fehlen im Build")
+        print("GAIC Referenz mit \(ref.count) Bildern")
         for (name, r) in ref.sorted(by: { $0.key < $1.key }) {
-            guard let img = Bundle(for: Self.self).url(forResource: name, withExtension: "jpg").flatMap({ CIImage(contentsOf: $0) }),
-                  let size = r["size"] as? [Int], let anchors = r["anchors"] as? [[Int]], let refScores = r["scores"] as? [Double] else { continue }
+            guard let img = Bundle(for: Self.self).url(forResource: name, withExtension: "jpg").flatMap({ CIImage(contentsOf: $0) }) else {
+                print("GAIC \(name): Bild fehlt"); continue
+            }
+            guard let size = (r["size"] as? [NSNumber])?.map({ $0.intValue }),
+                  let anchors = (r["anchors"] as? [[NSNumber]])?.map({ $0.map { $0.intValue } }),
+                  let refScores = (r["scores"] as? [NSNumber])?.map({ $0.doubleValue }) else {
+                print("GAIC \(name): Referenz unlesbar \(r.keys)"); continue
+            }
             let t0 = CACurrentMediaTime()
             guard let F = GAIC.shared.features(img) else { XCTFail("GAIC \(name): keine Merkmale"); continue }
             let t1 = CACurrentMediaTime()

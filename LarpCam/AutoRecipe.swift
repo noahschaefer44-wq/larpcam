@@ -209,13 +209,30 @@ enum AutoRecipe {
             look = "Natur"; why = "Ausgeglichene Szene: natürlich entwickelt"
         }
 
+        // Vorschlag von Apple Intelligence: zählt, solange er nicht gegen die Messung arbeitet.
+        // Schwarzweiß gegen Farbe entscheiden die Regeln (Farbigkeit, Gesichter, Essen); innerhalb
+        // von Farbe oder Schwarzweiß darf die KI den Look wählen.
+        var lookName = look
+        var aiNote = ""
+        if let ai = p.aiLook, let r = LookRecipe.named(ai) {
+            if r.isMono == mono {
+                if ai != look { aiNote = " · Stimmung von Apple Intelligence: \(ai)" }
+                lookName = ai
+            } else if r.isMono && !colourMatters && st.colorfulness < 30 && strongTones {
+                lookName = ai; aiNote = " · Apple Intelligence: Schwarzweiß, Regeln erlauben es"
+                d = base(st, lowKey: lowKey, mono: true)
+            } else {
+                aiNote = " · Vorschlag \(ai) verworfen, die Messung spricht dagegen"
+            }
+        }
+
         // Licht und Farbe zurücksetzen, Geometrie behalten
         var out = EditParams()
         out.aspect = p.aspect; out.crop = p.crop; out.straighten = p.straighten
         out.keystone = p.keystone; out.fov = p.fov; out.zoomFactor = p.zoomFactor
-        out.info = p.info; out.frame = p.frame; out.dateStamp = p.dateStamp; out.caption = p.caption
+        out.info = p.info; out.frame = p.frame; out.dateStamp = p.dateStamp; out.caption = p.caption; out.aiLook = p.aiLook
         out.dev = d
-        var recipe = LookRecipe.named(look) ?? LookRecipe.all[0]
+        var recipe = LookRecipe.named(lookName) ?? LookRecipe.all[0]
         switch style {
         case .natural:
             recipe.grain *= 0.5; recipe.halation *= 0.5; recipe.vignette *= 0.5
@@ -238,13 +255,13 @@ enum AutoRecipe {
             rec.faces = faces
             rec.colorfulness = st.colorfulness; rec.cast = st.cast; rec.p1 = st.p1; rec.p50 = st.p50; rec.p99 = st.p99
             rec.range = st.range; rec.clipped = st.clipped
-            rec.look = recipe.name; rec.reason = why
+            rec.look = recipe.name; rec.reason = why + aiNote
             rec.exposure = d.exposure; rec.temperature = d.temperature; rec.tint = d.tint; rec.black = d.black; rec.white = d.white
             DevLog.shared.develop(rec)
         }
         let frame = AppSettings.shared.developFrame
         if let f = FrameStyle(rawValue: frame), p.frame == .plain { out.frame = f }
         p = out
-        return Result(name: recipe.name, reason: why)
+        return Result(name: recipe.name, reason: why + aiNote)
     }
 }

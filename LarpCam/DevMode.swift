@@ -200,6 +200,23 @@ enum DevSelfTest {
             add("Tiefe rechnen", d != nil, ms(t0))
         }
 
+        // GAIC
+        t0 = CACurrentMediaTime()
+        if let F = GAIC.shared.features(ci) {
+            let t1 = CACurrentMediaTime()
+            let rects = GAIC.anchors(aspect: 0.75, imageAspect: 0.75, steps: 11, minEdge: 0.45, positions: 7)
+            let s = GAIC.shared.score(F, crops: rects)
+            add("GAIC Zuschnitt", s != nil, "Merkmale \(Int((t1 - t0) * 1000)) ms, \(rects.count) Ausschnitte \(ms(t1)), Eingang \(F.inW)×\(F.inH)")
+        } else {
+            add("GAIC Zuschnitt", false, GAIC.shared.available ? "Laden fehlgeschlagen" : "nicht im Build")
+        }
+        if ScanAdvisor.available {
+            t0 = CACurrentMediaTime()
+            let a = ScanAdvisor.ask(subjects: [ScanBrain.Subject(box: CGRect(x: 0.55, y: 0.37, width: 0.29, height: 0.21), kind: .object, name: "Ball")],
+                                    labels: ["outdoor", "sky", "grass"], best: nil, full: 0, style: .reason, timeout: 8)
+            add("Apple Intelligence Antwort", a != nil, a.map { "\(Int($0.ms)) ms: „\($0.hint ?? "")“, Look \($0.look ?? "–")" } ?? "keine Antwort in 8 s")
+        }
+
         // Bildwertung
         var t0 = CACurrentMediaTime()
         let a = await Aesthetics.evaluate(sample)

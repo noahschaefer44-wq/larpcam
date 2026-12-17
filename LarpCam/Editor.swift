@@ -36,7 +36,7 @@ enum AutoEdit {
         probe.crop = Composer.full
         let base = Develop.geometry(small, probe)
         var cands: [(CGRect, CGFloat)] = [(Composer.full, 0)]
-        if let info = SceneAnalyzer.analyze(base, pose: true) {
+        if !GAIC.shared.available, let info = SceneAnalyzer.analyze(base, pose: true) {
             cands = CropEngine.ranked(info, limit: 14).map { ($0, CropEngine.score($0, info)) }
             if !cands.contains(where: { $0.0 == Composer.full }) {
                 cands.append((Composer.full, CropEngine.score(Composer.full, info)))
@@ -48,7 +48,30 @@ enum AutoEdit {
         var best = Composer.full
         var bestScore: Float = -10
         var fullScore: Float = -10
-        if start.crop == Composer.full {
+        let info = SceneAnalyzer.analyze(base, pose: true)
+        if start.crop == Composer.full, GAIC.shared.available, let F = GAIC.shared.features(base) {
+            // GAIC bewertet Ausschnitte im Seitenverhältnis des Fotos. Mutig: bis gut doppelter Zoom,
+            // genommen wird, was klar besser ist als das ganze Bild. Gesichter und Menschen nie anschneiden.
+            let ar = base.extent.width / max(base.extent.height, 1)
+            let rects = GAIC.anchors(aspect: ar, imageAspect: ar, steps: 11, minEdge: 0.5, positions: 9)
+            if let scores = GAIC.shared.score(F, crops: rects) {
+                let full = scores[0]
+                let mean = scores.reduce(0, +) / Float(scores.count)
+                let spread = max(0.01, (scores.map { ($0 - mean) * ($0 - mean) }.reduce(0, +) / Float(scores.count)).squareRoot())
+                var bestI = 0
+                for (i, r) in rects.enumerated() {
+                    if let s = info, s.kind != .object {
+                        let k = ScanBrain.inside(r, s.box)
+                        if k < 0.95 { continue }
+                    } else if let s = info, ScanBrain.inside(r, s.box) < 0.85 { continue }
+                    if scores[i] > scores[bestI] { bestI = i }
+                }
+                let gain = scores[bestI] - full
+                best = gain > max(0.06, 0.5 * spread) ? rects[bestI] : Composer.full
+                p.crop = best
+                DevLog.shared.log("crop", "GAIC \(rects.count) Ausschnitte, ganzes Bild \(String(format: "%.2f", full)), bester \(String(format: "%.2f", scores[bestI])) (+\(String(format: "%.2f", gain)), Streuung \(String(format: "%.2f", spread))), gewählt \(best == Composer.full ? "ganzes Bild" : "Zuschnitt")")
+            }
+        } else if start.crop == Composer.full {
             for (c, rule) in cands {
                 let a = await Aesthetics.score(Composer.crop(base, c)) ?? -1
                 let total = a + Float(max(-2, rule - ruleMax)) * 0.15
