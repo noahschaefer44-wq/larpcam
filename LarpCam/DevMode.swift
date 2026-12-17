@@ -201,7 +201,7 @@ enum DevSelfTest {
         }
 
         // GAIC
-        t0 = CACurrentMediaTime()
+        var t0 = CACurrentMediaTime()
         if let F = GAIC.shared.features(ci) {
             let t1 = CACurrentMediaTime()
             let rects = GAIC.anchors(aspect: 0.75, imageAspect: 0.75, steps: 11, minEdge: 0.45, positions: 7)
@@ -218,7 +218,7 @@ enum DevSelfTest {
         }
 
         // Bildwertung
-        var t0 = CACurrentMediaTime()
+        t0 = CACurrentMediaTime()
         let a = await Aesthetics.evaluate(sample)
         add("Bildwertung (\(Aesthetics.modelName))", a != nil, "\(ms(t0)), Wert \(a.map { String(format: "%.2f", $0.score) } ?? "–")")
         add("NIMA Ästhetik", Aesthetics.nima != nil, Aesthetics.nima != nil ? "im Build" : "fehlt")

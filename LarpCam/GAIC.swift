@@ -1,4 +1,5 @@
 import CoreML
+import QuartzCore
 import CoreImage
 import CoreVideo
 import Accelerate

@@ -1,4 +1,5 @@
 import CoreImage
+import QuartzCore
 import Vision
 #if canImport(FoundationModels)
 import FoundationModels
