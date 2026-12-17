@@ -24,7 +24,7 @@ def weights():
     if hits:
         return hits[0]
     os.makedirs("gaic-weights", exist_ok=True)
-    subprocess.check_call(["gdown", "--fuzzy", f"https://drive.google.com/file/d/{FILE_ID}/view", "-O", "gaic-weights/download"])
+    subprocess.check_call(["gdown", FILE_ID, "-O", "gaic-weights/download"])
     p = "gaic-weights/download"
     if zipfile.is_zipfile(p):
         zipfile.ZipFile(p).extractall("gaic-weights")
