@@ -30,6 +30,13 @@ jobs:
           python tools/fetch_models.py
           du -sh LarpCam/MLModels/* || true
 
+      - name: GAIC aus dem Zweig gaic-model holen
+        run: |
+          git fetch --depth 1 origin gaic-model && git worktree add /tmp/gaic origin/gaic-model || { echo "GAIC fehlt"; exit 0; }
+          for m in GAIC GAICHead; do xcrun coremlc compile /tmp/gaic/$m.mlpackage LarpCam/MLModels/; done
+          cp /tmp/gaic/gaic_ref.json LarpCamTests/Photos/gaic_ref.json
+          ls LarpCam/MLModels
+
       - name: Xcode-Projekt erzeugen
         run: |
           brew install xcodegen
@@ -61,7 +68,7 @@ jobs:
             -destination "id=$UDID" \
             -derivedDataPath build-test \
             -skipPackagePluginValidation \
-            CODE_SIGNING_ALLOWED=NO 2>&1 | grep -E "Test Case|error:|XCTAssert|DEV |SELF |EDITOR|LOOK|LUT |LAMA|ESRGAN|DEPTH|MASKS|STACK|FUSE|PLANET|PROBE|VIDEO|    in:|    out:|Executed" || true
+            CODE_SIGNING_ALLOWED=NO 2>&1 | grep -E "Test Case|error:|XCTAssert|DEV |SELF |GAIC |EDITOR|LOOK|LUT |LAMA|ESRGAN|DEPTH|MASKS|STACK|FUSE|PLANET|PROBE|VIDEO|    in:|    out:|Executed" || true
 
       - name: Kontaktbögen in den Zweig looks legen
         if: always()

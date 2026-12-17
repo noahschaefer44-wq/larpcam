@@ -402,3 +402,46 @@ final class DevModeTests: XCTestCase {
         if let z = zip { print("SELF zip \((try? FileManager.default.attributesOfItem(atPath: z.path)[.size]) ?? 0) Bytes") }
     }
 }
+
+/// Prüft die Swift-Fassung von GAIC gegen die Python-Referenz
+final class GAICTests: XCTestCase {
+    func testMatchesReference() throws {
+        guard let url = Bundle(for: Self.self).url(forResource: "gaic_ref", withExtension: "json"),
+              let ref = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: [String: Any]] else {
+            print("GAIC keine Referenz"); return
+        }
+        XCTAssertTrue(GAIC.shared.available, "GAIC-Modelle fehlen im Build")
+        for (name, r) in ref.sorted(by: { $0.key < $1.key }) {
+            guard let img = Bundle(for: Self.self).url(forResource: name, withExtension: "jpg").flatMap({ CIImage(contentsOf: $0) }),
+                  let size = r["size"] as? [Int], let anchors = r["anchors"] as? [[Int]], let refScores = r["scores"] as? [Double] else { continue }
+            let t0 = CACurrentMediaTime()
+            guard let F = GAIC.shared.features(img) else { XCTFail("GAIC \(name): keine Merkmale"); continue }
+            let t1 = CACurrentMediaTime()
+            // Referenz-Anker in die Eingangsgröße der App umrechnen
+            let crops = anchors.map { a in
+                CGRect(x: CGFloat(a[0]) / CGFloat(size[0]), y: CGFloat(a[1]) / CGFloat(size[1]),
+                       width: CGFloat(a[2] - a[0]) / CGFloat(size[0]), height: CGFloat(a[3] - a[1]) / CGFloat(size[1]))
+            }
+            guard let s = GAIC.shared.score(F, crops: crops) else { XCTFail("GAIC \(name): keine Werte"); continue }
+            let t2 = CACurrentMediaTime()
+            let corr = GAICTests.spearman(s.map(Double.init), refScores)
+            let mine = s.indices.max { s[$0] < s[$1] }!, theirs = refScores.indices.max { refScores[$0] < refScores[$1] }!
+            let sameSize = F.inW == size[0] && F.inH == size[1]
+            print("GAIC \(name): Eingang \(F.inW)x\(F.inH) (Ref \(size[0])x\(size[1])), Rangkorrelation \(String(format: "%.3f", corr)), beste \(mine) vs \(theirs), Merkmale \(Int((t1 - t0) * 1000)) ms, Kopf \(crops.count) Ausschnitte \(Int((t2 - t1) * 1000)) ms")
+            XCTAssertGreaterThan(corr, sameSize ? 0.9 : 0.6, "GAIC \(name) weicht von der Referenz ab")
+        }
+    }
+
+    static func spearman(_ a: [Double], _ b: [Double]) -> Double {
+        func ranks(_ x: [Double]) -> [Double] {
+            var r = [Double](repeating: 0, count: x.count)
+            for (k, i) in x.indices.sorted(by: { x[$0] < x[$1] }).enumerated() { r[i] = Double(k) }
+            return r
+        }
+        let ra = ranks(a), rb = ranks(b)
+        let n = Double(a.count), ma = ra.reduce(0, +) / n, mb = rb.reduce(0, +) / n
+        var num = 0.0, da = 0.0, db = 0.0
+        for i in 0..<a.count { num += (ra[i] - ma) * (rb[i] - mb); da += (ra[i] - ma) * (ra[i] - ma); db += (rb[i] - mb) * (rb[i] - mb) }
+        return num / max(1e-9, (da * db).squareRoot())
+    }
+}
