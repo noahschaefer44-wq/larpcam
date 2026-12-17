@@ -1,0 +1,38 @@
+name: GAIC umwandeln
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ["tools/convert_gaic.py", "tools/gaic_ops.py", ".github/workflows/gaic.yml"]
+
+permissions:
+  contents: write
+
+jobs:
+  convert:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/cache@v4
+        with:
+          path: gaic-weights
+          key: gaic-weights-v1
+      - name: Abhängigkeiten
+        run: |
+          pip install --quiet torch torchvision --index-url https://download.pytorch.org/whl/cpu
+          pip install --quiet coremltools gdown pillow numpy
+      - name: Umwandeln
+        run: python tools/convert_gaic.py gaic-out
+      - name: In den Zweig gaic-model legen
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd gaic-out
+          git init -q -b gaic-model
+          git config user.name "LarpCam CI"; git config user.email "ci@larpcam.invalid"
+          git add -A && git commit -qm "GAIC ${{ github.run_number }}"
+          git push -qf "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" gaic-model
