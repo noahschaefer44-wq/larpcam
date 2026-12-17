@@ -23,8 +23,8 @@ jobs:
           key: gaic-weights-v1
       - name: Abhängigkeiten
         run: |
-          pip install --quiet torch torchvision --index-url https://download.pytorch.org/whl/cpu
-          pip install --quiet coremltools gdown pillow numpy
+          pip install --quiet torch==2.7.0 torchvision==0.22.0 --index-url https://download.pytorch.org/whl/cpu
+          pip install --quiet "coremltools>=8.3" gdown pillow "numpy<2.3"
       - name: Umwandeln
         run: python tools/convert_gaic.py gaic-out
       - name: In den Zweig gaic-model legen
