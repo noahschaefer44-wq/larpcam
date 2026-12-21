@@ -1,0 +1,28 @@
+{
+ "original": {
+  "gaicd": null,
+  "pro": {
+   "fullBeatsCrop": 0.9163,
+   "meanRankOfFull": 2.01
+  },
+  "fcdb": {
+   "iou": 0.6798,
+   "bde": 0.0807,
+   "n": 345
+  }
+ },
+ "tuned": {
+  "gaicd": null,
+  "pro": {
+   "fullBeatsCrop": 0.9925,
+   "meanRankOfFull": 0.18
+  },
+  "fcdb": {
+   "iou": 0.6798,
+   "bde": 0.0818,
+   "n": 345
+  },
+  "agreementWithOriginal": 0.982
+ },
+ "decision": "Original behalten: Profi-Fotos nicht klar besser oder Abweichung vom Original zu gro\u00df"
+}
