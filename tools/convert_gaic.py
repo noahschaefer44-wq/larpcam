@@ -107,6 +107,9 @@ def main():
     assert not missing, "Gewichte passen nicht"
     g.eval()
     bb, head = Backbone(g).eval(), Head(g).eval()
+    if os.environ.get("TRAIN") == "1":
+        import train_gaic
+        head = train_gaic.run(g, bb, Head, OUT).eval()
 
     # Referenzwerte auf den Testbildern
     refs = {}
@@ -146,7 +149,7 @@ def main():
     mh = ct.convert(th, convert_to="mlprogram", minimum_deployment_target=ct.target.iOS17,
                     inputs=[ct.TensorType(name="rois", shape=(n, REDDIM * 2, ALIGN, ALIGN), dtype=np.float32)],
                     outputs=[ct.TensorType(name="scores", dtype=np.float32)],
-                    compute_precision=ct.precision.FLOAT32)
+                    compute_precision=ct.precision.FLOAT16)
     mh.save(os.path.join(OUT, "GAICHead.mlpackage"))
     print("fertig")
 

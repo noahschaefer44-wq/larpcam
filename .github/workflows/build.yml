@@ -35,6 +35,7 @@ jobs:
           git fetch --depth 1 origin gaic-model && git worktree add /tmp/gaic origin/gaic-model || { echo "GAIC fehlt"; exit 0; }
           for m in GAIC GAICHead; do xcrun coremlc compile /tmp/gaic/$m.mlpackage LarpCam/MLModels/; done
           cp /tmp/gaic/gaic_ref.json LarpCamTests/Photos/gaic_ref.json
+          [ -f /tmp/gaic/dev_targets.json ] && cp /tmp/gaic/dev_targets.json LarpCam/MLModels/ || true
           ls LarpCam/MLModels
 
       - name: Xcode-Projekt erzeugen

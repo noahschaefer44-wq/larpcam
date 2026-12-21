@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ["tools/convert_gaic.py", "tools/gaic_ops.py", ".github/workflows/gaic.yml"]
+    paths: ["tools/convert_gaic.py", "tools/train_gaic.py", "tools/gaic_ops.py", ".github/workflows/gaic.yml"]
 
 permissions:
   contents: write
@@ -12,6 +12,7 @@ permissions:
 jobs:
   convert:
     runs-on: ubuntu-latest
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v5
@@ -19,13 +20,19 @@ jobs:
           python-version: "3.11"
       - uses: actions/cache@v4
         with:
-          path: gaic-weights
-          key: gaic-weights-v1
+          path: |
+            gaic-weights
+            gaicd
+            unsplash/lite.zip
+          key: gaic-data-v2
       - name: Abhängigkeiten
         run: |
           pip install --quiet torch==2.7.0 torchvision==0.22.0 --index-url https://download.pytorch.org/whl/cpu
           pip install --quiet "coremltools>=8.3" gdown pillow "numpy<2.3"
       - name: Umwandeln
+        env:
+          TRAIN: "1"
+          PRO_PHOTOS: "1500"
         run: python tools/convert_gaic.py gaic-out
       - name: In den Zweig gaic-model legen
         env:
