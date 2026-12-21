@@ -247,12 +247,19 @@ def fcdb_sets(bb, image):
     train = json.load(open("fcdb/cropping_training_set.json"))
     with ThreadPoolExecutor(16) as ex:
         ims = list(ex.map(lambda a: image(a["url"]), train))
+    val = []
     for a, im in zip(train, ims):
         if im is None: continue
         r, kx, ky = resize_for(im)
         x, y, w, h = a["crop"]
         gt = [x * kx, y * ky, (x + w) * kx, (y + h) * ky]
+        if gt[2] - gt[0] < 16 or gt[3] - gt[1] < 16: continue
         f = feat_map(bb, r)
+        if random.random() < 0.2:
+            # Validierung für die Wahl der Epoche, getrennt vom Testsatz
+            boxes = anchors12(*r.size)
+            val.append((np.stack([gaic_ops.features(f, b) for b in boxes]).astype(np.float16), boxes, gt, r.size))
+            continue
         others = [b for b in anchors12(*r.size) if iou(b, gt) < 0.5]
         random.shuffle(others)
         boxes = [gt] + others[:12]
@@ -273,9 +280,11 @@ def fcdb_sets(bb, image):
             if abs(v0 - v1) < 3: continue
             good, bad = (c["crop_0"], c["crop_1"]) if v0 > v1 else (c["crop_1"], c["crop_0"])
             gb = [[b[0] * kx, b[1] * ky, (b[0] + b[2]) * kx, (b[1] + b[3]) * ky] for b in (good, bad)]
+            if min(b[2] - b[0] for b in gb) < 16 or min(b[3] - b[1] for b in gb) < 16: continue
             pairs.append(np.stack([gaic_ops.features(f, b) for b in gb]).astype(np.float16))
-    print(f"FCDB Training: {n1} beste Ausschnitte, {len(pairs) - n1} Rangpaare")
-    return test, pairs
+    pairs = [P for P in pairs if np.isfinite(P.astype(np.float32)).all()]
+    print(f"FCDB Training: {n1} beste Ausschnitte, {len(pairs) - n1} Rangpaare, Validierung {len(val)}")
+    return test, pairs, val
 
 
 def eval_fcdb(head, test):
@@ -315,10 +324,13 @@ def eval_pro(head, data):
     return dict(fullBeatsCrop=round(float(np.mean(wins)), 4), meanRankOfFull=round(float(np.mean(ranks)), 2))
 
 
-def train(head, gtrain, pro, teacher=None, epochs=8, lam=0.3, margin=0.15, distill=1.0, fpairs=None, mu=0.5):
+def train(head, gtrain, pro, teacher=None, epochs=8, lam=0.1, margin=0.1, distill=1.0, fpairs=None, mu=1.0, val=None):
     """GAICD-Verlust (falls vorhanden) + Rangverlust auf Profi-Fotos + Lehrer-Abgleich, der die
     Reihenfolge der Ausschnitte untereinander beim Original hält"""
-    opt = torch.optim.Adam(head.parameters(), lr=2e-5, weight_decay=1e-4)
+    opt = torch.optim.Adam(head.parameters(), lr=1e-5, weight_decay=1e-4)
+    import copy
+    best = (eval_fcdb(head, val)["iou"] if val else -1, copy.deepcopy(head.state_dict()), 0)
+    print("Validierung vor dem Training:", best[0])
     l1 = nn.SmoothL1Loss()
     for ep in range(epochs):
         fpairs = fpairs or []
@@ -342,9 +354,20 @@ def train(head, gtrain, pro, teacher=None, epochs=8, lam=0.3, margin=0.15, disti
                         T = teacher(Xp)
                     c, t = P[1:] - P[1:].mean(), T[1:] - T[1:].mean()
                     loss = loss + distill * l1(c, t)
-            opt.zero_grad(); loss.backward(); opt.step()
+            if not torch.isfinite(loss): continue
+            opt.zero_grad(); loss.backward()
+            torch.nn.utils.clip_grad_norm_(head.parameters(), 1.0)
+            opt.step()
             tot += float(loss)
-        print(f"Epoche {ep + 1}: Verlust {tot / len(order):.4f}")
+        msg = f"Epoche {ep + 1}: Verlust {tot / len(order):.4f}"
+        if val:
+            head.eval(); v = eval_fcdb(head, val)["iou"]; head.train()
+            msg += f", Validierung IoU {v:.4f}"
+            if v > best[0]: best = (v, copy.deepcopy(head.state_dict()), ep + 1)
+        print(msg)
+    if val:
+        head.load_state_dict(best[1])
+        print(f"Beste Epoche: {best[2]} (IoU {best[0]:.4f})")
     return head
 
 
@@ -368,9 +391,9 @@ def run(g, bb, Head, out):
     random.shuffle(pro)
     held = pro[: len(pro) // 6]
     ptrain = pro[len(pro) // 6:]
-    ftest, fpairs = [], []
+    ftest, fpairs, fval = [], [], []
     try:
-        ftest, fpairs = fcdb_sets(bb, fcdb())
+        ftest, fpairs, fval = fcdb_sets(bb, fcdb())
     except Exception as e:
         print("FCDB nicht nutzbar:", e)
     random.shuffle(fpairs)
@@ -384,7 +407,7 @@ def run(g, bb, Head, out):
     print("Original:", report["original"])
     tuned = copy.deepcopy(base).train()
     for prm in tuned.parameters(): prm.requires_grad_(True)
-    train(tuned, gtrain, ptrain, teacher=base, fpairs=fpairs)
+    train(tuned, gtrain, ptrain, teacher=base, fpairs=fpairs, val=fval)
     tuned.eval()
     report["tuned"] = {"gaicd": eval_gaicd(tuned, gtest) if gtest else None, "pro": eval_pro(tuned, held),
                        "fcdb": eval_fcdb(tuned, ftest) if ftest else None,
