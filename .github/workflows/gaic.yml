@@ -24,7 +24,7 @@ jobs:
             gaic-weights
             gaicd
             unsplash/lite.zip
-          key: gaic-data-v2
+          key: gaic-data-v3
       - name: Abhängigkeiten
         run: |
           pip install --quiet torch==2.7.0 torchvision==0.22.0 --index-url https://download.pytorch.org/whl/cpu
@@ -32,7 +32,7 @@ jobs:
       - name: Umwandeln
         env:
           TRAIN: "1"
-          PRO_PHOTOS: "1500"
+          PRO_PHOTOS: "2500"
         run: python tools/convert_gaic.py gaic-out
       - name: In den Zweig gaic-model legen
         env:

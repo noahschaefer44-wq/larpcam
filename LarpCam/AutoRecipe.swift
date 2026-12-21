@@ -11,6 +11,26 @@ import CoreImage
 ///    Tonwerte, Licht und Schatten, Linien oder Struktur ergeben Schwarzweiß. Gesichter, Essen, Blumen,
 ///    Sonnenuntergänge und Wasser leben von ihrer Farbe und bleiben farbig.
 /// 3. Look nach Motiv und Licht, immer zurückhaltend.
+/// Zielwerte, gemessen an Profi-Fotos (Unsplash Lite) beim Build; ohne Datei gelten erprobte Werte
+struct DevTargets {
+    var p50Normal = 0.46
+    var p50LowKey = 0.3
+    var colorful = 30.0
+
+    static let shared: DevTargets = {
+        guard let u = Bundle.main.url(forResource: "dev_targets", withExtension: "json")
+                ?? Bundle.main.url(forResource: "dev_targets", withExtension: "json", subdirectory: "MLModels"),
+              let d = try? Data(contentsOf: u),
+              let raw = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else { return DevTargets() }
+        var t = DevTargets()
+        // nur übernehmen, was plausibel ist
+        if let v = raw["p50Normal"] as? Double, (0.35...0.55).contains(v) { t.p50Normal = v }
+        if let v = raw["p50LowKey"] as? Double, (0.15...0.32).contains(v) { t.p50LowKey = v }
+        if let v = raw["colorful"] as? Double, (15...60).contains(v) { t.colorful = v }
+        return t
+    }()
+}
+
 enum AutoRecipe {
     struct Result: Equatable {
         var name: String
@@ -107,7 +127,7 @@ enum AutoRecipe {
     static func base(_ st: Stats, lowKey: Bool, mono: Bool) -> DevBase {
         var d = DevBase()
         // Belichtung: Mitte auf das Ziel, in linearem Licht gerechnet, nur zu 70 % angewendet
-        let target = lowKey ? 0.3 : 0.46
+        let target = lowKey ? DevTargets.shared.p50LowKey : DevTargets.shared.p50Normal
         let lin = { (v: Double) in pow(max(v, 0.004), 2.2) }
         var ev = log2(lin(target) / lin(st.p50)) * 0.7
         // Lichter schützen: das 99. Perzentil darf nicht über 0,97 wandern
@@ -247,6 +267,11 @@ enum AutoRecipe {
             recipe = alt
         }
         recipe.apply(to: &out)
+        // Haut schützen, wenn Gesichter im Bild sind
+        if faces > 0.005 { out.skinProtect = 0.7 }
+        // Dunkle Szenen oder hohe ISO: vor dem Korn entrauschen
+        let iso = Double(p.info.iso?.filter { $0.isNumber } ?? "") ?? 0
+        if iso >= 800 || st.p50 < 0.18 { out.denoise = min(1, max(0.3, iso / 3200)) }
         out.autoLook = recipe.name
         out.autoLabels = labels.prefix(3).map { $0.0 }
         if DevLog.enabled {

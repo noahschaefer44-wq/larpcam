@@ -138,6 +138,10 @@ struct EditParams: Codable, Equatable {
     var autoLabels: [String]?
     /// Stimmung, die Apple Intelligence beim Scan vorgeschlagen hat
     var aiLook: String?
+    /// Haut vor Farbverschiebungen des Looks schützen, 0…1
+    var skinProtect: Double?
+    /// Entrauschen vor dem Korn, 0…1
+    var denoise: Double?
 
     /// Setzt einen Look als Startpunkt, alle Werte bleiben danach einstellbar
     mutating func apply(_ l: FilmLook) {
@@ -154,7 +158,7 @@ struct EditParams: Codable, Equatable {
     var colorKey: String {
         let parts: [Double] = [temperature, tint, vibrance, gradeShadowHue, gradeShadowAmount, gradeMidHue, gradeMidAmount,
                                gradeHighHue, gradeHighAmount, calRedHue, calRedSat, calGreenHue, calGreenSat,
-                               calBlueHue, calBlueSat, lookAmount] + hue + saturation + luminance + curve
+                               calBlueHue, calBlueSat, lookAmount, skinProtect ?? 0] + hue + saturation + luminance + curve
         return look.rawValue + parts.map { String(format: "%.3f", $0) }.joined(separator: ",")
     }
 }

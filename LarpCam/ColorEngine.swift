@@ -108,6 +108,7 @@ enum ColorEngine {
         var data = [Float](repeating: 0, count: n * n * n * 4)
         let sh = hueRGB(p.gradeShadowHue), mh = hueRGB(p.gradeMidHue), hh = hueRGB(p.gradeHighHue)
         let curveOn = p.curve != [0, 0.25, 0.5, 0.75, 1]
+        let skin = (p.look == .mono || p.look == .silver) ? 0 : (p.skinProtect ?? 0)
         let spline = MonotoneCurve(ys: p.curve)
         func curveMap(_ x: Double) -> Double { spline.value(x) }
         for bi in 0..<n {
@@ -119,6 +120,17 @@ enum ColorEngine {
                     r *= 1 + p.temperature * 0.12
                     b *= 1 - p.temperature * 0.12
                     g *= 1 - p.tint * 0.08
+
+                    // Hauttöne nach dem Weißabgleich merken, damit der Look sie nicht verfärbt
+                    let skinBase = (r, g, b)
+                    var skinW = 0.0
+                    if skin > 0 {
+                        let (hh, ss, ll) = rgbToHSL(clamp(r), clamp(g), clamp(b))
+                        let hueW = hh < 50 ? max(0, min(1, (hh + 5) / 10)) * max(0, min(1, (50 - hh) / 12)) : (hh > 345 ? (hh - 345) / 15 : 0)
+                        let satW = max(0, min(1, (ss - 0.1) / 0.08)) * max(0, min(1, (0.7 - ss) / 0.12))
+                        let lumW = max(0, min(1, (ll - 0.18) / 0.1)) * max(0, min(1, (0.9 - ll) / 0.1))
+                        skinW = hueW * satW * lumW * skin
+                    }
 
                     // Kalibrierung der Grundfarben
                     let mr = (r, g, b)
@@ -166,6 +178,15 @@ enum ColorEngine {
                         r += (o.0 - r) * p.lookAmount
                         g += (o.1 - g) * p.lookAmount
                         b += (o.2 - b) * p.lookAmount
+                    }
+
+                    // Haut: Helligkeit vom Look, Farbe vom Original
+                    if skinW > 0 {
+                        let nl = 0.299 * r + 0.587 * g + 0.114 * b
+                        let bl = 0.299 * skinBase.0 + 0.587 * skinBase.1 + 0.114 * skinBase.2
+                        r += (nl + skinBase.0 - bl - r) * skinW
+                        g += (nl + skinBase.1 - bl - g) * skinW
+                        b += (nl + skinBase.2 - bl - b) * skinW
                     }
 
                     // Gradationskurve im sRGB-Raum, monoton und weich

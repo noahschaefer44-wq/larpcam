@@ -61,6 +61,8 @@ struct AboutView: View {
          "3D-LUTs als .cube oder HaldCLUT als PNG lassen sich im Editor unter Looks, LUTs hinzufügen. Stil-Klau erzeugt eine LUT per Farbtransfer nach Reinhard et al. (2001), eigene Umsetzung."),
         ("Zusätzliche KI-Modelle",
          "LaMa (Suvorov et al., Samsung AI), Apache 2.0, Core-ML-Umwandlung von Hugging Face. Real-ESRGAN (Xintao Wang), BSD-3-Clause, Core-ML-Umwandlung von john-rocky. Depth Anything V2 Small (Lihe Yang et al.), Apache 2.0, Core-ML-Umwandlung von Apple. Stable Diffusion 1.5 (Runway, Stability AI, CompVis) unter der CreativeML Open RAIL-M Lizenz, Core-ML-Umwandlung und Swift-Paket ml-stable-diffusion von Apple (MIT). Entpacken mit ZIPFoundation von Thomas Zoechling (MIT)."),
+        ("Bildausschnitt (GAIC)",
+         "Grid Anchor based Image Cropping, Hui Zeng, Lida Li, Zisheng Cao, Lei Zhang (TPAMI 2020), MIT-Lizenz. Gewichte aus der PyTorch-Fassung von Bo Zhang (GAIC-Pytorch, MIT). Nachtrainiert mit dem GAICD-Datensatz und Profi-Fotos aus dem Unsplash-Lite-Datensatz."),
         ("Schriften",
          "Instrument Serif (Rodrigo Fuenzalida, Jordan Egstad), Courier Prime (Alan Dague-Greene), EB Garamond (Georg Duffner, Octavio Pardo) und Playfair Display (Claus Eggers Sørensen), alle unter der SIL Open Font License 1.1, aus dem Google-Fonts-Archiv."),
         ("Gestaltung",

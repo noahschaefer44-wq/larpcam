@@ -27,6 +27,12 @@ enum Develop {
         let e = img.extent
         let m = min(e.width, e.height)
 
+        // Erst entrauschen, später kommt das Korn: sieht nach Film aus statt nach Handyrauschen
+        if let dn = p.denoise, dn > 0 {
+            img = img.applyingFilter("CINoiseReduction", parameters: ["inputNoiseLevel": 0.01 + 0.035 * dn, "inputSharpness": 0.45])
+                .cropped(to: e)
+        }
+
         if p.auto {
             for f in auto {
                 f.setValue(img, forKey: kCIInputImageKey)

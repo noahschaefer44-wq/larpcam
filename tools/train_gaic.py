@@ -195,7 +195,9 @@ def eval_pro(head, data):
     return dict(fullBeatsCrop=round(float(np.mean(wins)), 4), meanRankOfFull=round(float(np.mean(ranks)), 2))
 
 
-def train(head, gtrain, pro, epochs=8, lam=0.3, margin=0.15):
+def train(head, gtrain, pro, teacher=None, epochs=8, lam=0.3, margin=0.15, distill=1.0):
+    """GAICD-Verlust (falls vorhanden) + Rangverlust auf Profi-Fotos + Lehrer-Abgleich, der die
+    Reihenfolge der Ausschnitte untereinander beim Original hält"""
     opt = torch.optim.Adam(head.parameters(), lr=2e-5, weight_decay=1e-4)
     l1 = nn.SmoothL1Loss()
     for ep in range(epochs):
@@ -208,16 +210,33 @@ def train(head, gtrain, pro, epochs=8, lam=0.3, margin=0.15):
                 X, s = gtrain[i % len(gtrain)]
                 loss = loss + l1(head(torch.from_numpy(X.astype(np.float32))), torch.from_numpy(s))
             if pro:
-                P = head(torch.from_numpy(pro[i % len(pro)].astype(np.float32)))
+                Xp = torch.from_numpy(pro[i % len(pro)].astype(np.float32))
+                P = head(Xp)
                 loss = loss + lam * torch.relu(margin - (P[0] - P[1:])).mean()
+                if teacher is not None:
+                    with torch.no_grad():
+                        T = teacher(Xp)
+                    c, t = P[1:] - P[1:].mean(), T[1:] - T[1:].mean()
+                    loss = loss + distill * l1(c, t)
             opt.zero_grad(); loss.backward(); opt.step()
             tot += float(loss)
         print(f"Epoche {ep + 1}: Verlust {tot / len(order):.4f}")
     return head
 
 
+def agreement(head, teacher, data):
+    """Wie gut die Reihenfolge der Ausschnitte (ohne das ganze Bild) dem Original folgt"""
+    out = []
+    with torch.no_grad():
+        for X in data:
+            x = torch.from_numpy(X.astype(np.float32))
+            out.append(spearman(head(x).numpy()[1:], teacher(x).numpy()[1:]))
+    return round(float(np.mean(out)), 4)
+
+
 def run(g, bb, Head, out):
     """Gibt den Kopf zurück, der ausgeliefert wird, und schreibt training.json und dev_targets.json"""
+    import copy
     report = {}
     pro, stats = pro_set(bb, int(os.environ.get("PRO_PHOTOS", "1500")))
     if stats:
@@ -229,22 +248,25 @@ def run(g, bb, Head, out):
     gtrain = gaicd_split(root, "train", bb) if root else []
     gtest = gaicd_split(root, "test", bb) if root else []
     base = Head(g).eval()
+    for prm in base.parameters(): prm.requires_grad_(False)
     report["original"] = {"gaicd": eval_gaicd(base, gtest) if gtest else None, "pro": eval_pro(base, held)}
     print("Original:", report["original"])
-    if not gtest:
-        report["decision"] = "Original behalten: ohne GAICD-Testsatz lässt sich nicht prüfen, ob das Training schadet"
-        json.dump(report, open(os.path.join(out, "training.json"), "w"), indent=1)
-        return base
-    import copy
     tuned = copy.deepcopy(base).train()
-    train(tuned, gtrain, ptrain)
+    for prm in tuned.parameters(): prm.requires_grad_(True)
+    train(tuned, gtrain, ptrain, teacher=base)
     tuned.eval()
-    report["tuned"] = {"gaicd": eval_gaicd(tuned, gtest), "pro": eval_pro(tuned, held)}
+    report["tuned"] = {"gaicd": eval_gaicd(tuned, gtest) if gtest else None, "pro": eval_pro(tuned, held),
+                       "agreementWithOriginal": agreement(tuned, base, held)}
     print("Nachtrainiert:", report["tuned"])
     o, t = report["original"], report["tuned"]
-    ok = (t["gaicd"]["srcc"] >= o["gaicd"]["srcc"] - 0.01 and t["gaicd"]["acc1_5"] >= o["gaicd"]["acc1_5"] - 0.02
-          and t["pro"]["fullBeatsCrop"] > o["pro"]["fullBeatsCrop"])
-    report["decision"] = "Nachtrainierter Kopf ausgeliefert" if ok else "Original behalten, Training hat GAICD verschlechtert oder Profi-Fotos nicht verbessert"
+    better = t["pro"]["fullBeatsCrop"] >= o["pro"]["fullBeatsCrop"] + 0.05 and t["pro"]["fullBeatsCrop"] <= 0.9
+    if gtest:
+        ok = better and t["gaicd"]["srcc"] >= o["gaicd"]["srcc"] - 0.01 and t["gaicd"]["acc1_5"] >= o["gaicd"]["acc1_5"] - 0.02
+    else:
+        # ohne GAICD-Testsatz: Reihenfolge der Ausschnitte muss beim Original bleiben
+        ok = better and t["agreementWithOriginal"] >= 0.9
+    report["decision"] = ("Nachtrainierter Kopf ausgeliefert" if ok else
+                          "Original behalten: Profi-Fotos nicht klar besser oder Abweichung vom Original zu groß")
     print(report["decision"])
     json.dump(report, open(os.path.join(out, "training.json"), "w"), indent=1)
     return tuned if ok else base

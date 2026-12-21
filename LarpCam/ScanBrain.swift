@@ -22,6 +22,8 @@ enum ScanBrain {
         var box: CGRect
         var kind: SceneInfo.Kind
         var name: String?
+        /// 0 fern … 1 nah, aus dem Tiefenmodell
+        var near: Double?
     }
 
     struct Candidate {
@@ -49,17 +51,27 @@ enum ScanBrain {
         return i.isNull ? 0 : (i.width * i.height) / max(b.width * b.height, 0.0001)
     }
 
-    /// GAIC-Bewertung aller Ausschnitte mit den Regeln
-    static func rank(_ image: CIImage, subjects: [Subject]) -> (cands: [Candidate], full: Float, spread: Float, ms: Double)? {
+    /// GAIC-Bewertung aller Ausschnitte mit den Regeln. Mehrere Bilder werden gemittelt, damit ein
+    /// kurzes Wackeln den Vorschlag nicht kippt. Dazu: dein gelernter Geschmack und die Horizont-Regel.
+    static func rank(_ images: [CIImage], subjects: [Subject]) -> (cands: [Candidate], full: Float, spread: Float, ms: Double)? {
         let t0 = CACurrentMediaTime()
-        guard let F = GAIC.shared.features(image) else { return nil }
+        guard let image = images.last else { return nil }
         let ar = image.extent.width / max(image.extent.height, 1)
         // gleiches Seitenverhältnis wie der Sucher: ganzes Bild bis gut doppelter Zoom
         let rects = GAIC.anchors(aspect: ar, imageAspect: ar, steps: 11, minEdge: 0.45, positions: 7)
-        guard let scores = GAIC.shared.score(F, crops: rects) else { return nil }
+        var sum = [Float](repeating: 0, count: rects.count)
+        var used = 0
+        for img in images.suffix(3) {
+            guard let F = GAIC.shared.features(img), let sc = GAIC.shared.score(F, crops: rects) else { continue }
+            for i in sum.indices { sum[i] += sc[i] }
+            used += 1
+        }
+        guard used > 0 else { return nil }
+        let scores = sum.map { $0 / Float(used) }
         let full = scores[0]
         let mean = scores.reduce(0, +) / Float(scores.count)
-        let spread = (scores.map { ($0 - mean) * ($0 - mean) }.reduce(0, +) / Float(scores.count)).squareRoot()
+        let spread = max(0.01, (scores.map { ($0 - mean) * ($0 - mean) }.reduce(0, +) / Float(scores.count)).squareRoot())
+        let horizon = horizonRow(image)
         var out: [Candidate] = []
         for (r, s) in zip(rects, scores) {
             var ok = true
@@ -75,14 +87,69 @@ enum ScanBrain {
             }
             guard ok else { continue }
             if !subjects.isEmpty && keeps.isEmpty && r.width < 0.999 { continue }
-            // Hauptmotiv dieses Ausschnitts: Menschen vor Objekten, dann das größte
-            let main = keeps.min { a, b in
-                let ka = subjects[a].kind == .object ? 1 : 0, kb = subjects[b].kind == .object ? 1 : 0
-                return ka != kb ? ka < kb : subjects[a].box.width * subjects[a].box.height > subjects[b].box.width * subjects[b].box.height
+            // Hauptmotiv dieses Ausschnitts: Menschen vor Objekten, dann nah und groß
+            let main = keeps.max { a, b in weight(subjects[a]) < weight(subjects[b]) }
+            var total = s + CropTaste.bonus(r, subject: main.map { subjects[$0].box }) * max(1, spread / 0.1)
+            if let h = horizon {
+                // Horizont nicht durch die Mitte, lieber auf ein Drittel
+                let y = (h - r.minY) / r.height
+                if y > 0.43 && y < 0.57 { total -= 0.35 * spread }
+                if abs(y - 1 / 3) < 0.05 || abs(y - 2 / 3) < 0.05 { total += 0.15 * spread }
             }
-            out.append(Candidate(rect: r, score: s, subject: main))
+            out.append(Candidate(rect: r, score: total, subject: main))
         }
-        return (out, full, max(spread, 0.01), (CACurrentMediaTime() - t0) * 1000)
+        if horizon != nil { DevLog.shared.log("regel", "Horizont bei \(String(format: "%.2f", horizon!)) der Höhe") }
+        return (out, full, spread, (CACurrentMediaTime() - t0) * 1000)
+    }
+
+    private static func weight(_ s: Subject) -> Double {
+        (s.kind == .object ? 0 : 2) + Double(s.box.width * s.box.height) * 2 + (s.near ?? 0.5)
+    }
+
+    /// Durchgehende waagrechte Kante (Horizont, Tischkante, Ufer), Höhe 0…1 von oben, sonst nil
+    static func horizonRow(_ image: CIImage) -> CGFloat? {
+        let w = 48, h = 64
+        let e = image.extent
+        let small = Composer.origin(image).transformed(by: CGAffineTransform(scaleX: CGFloat(w) / e.width, y: CGFloat(h) / e.height))
+        var px = [UInt8](repeating: 0, count: w * h)
+        Composer.ctx.render(small, toBitmap: &px, rowBytes: w, bounds: CGRect(x: 0, y: 0, width: w, height: h),
+                            format: .L8, colorSpace: CGColorSpaceCreateDeviceGray())
+        var best: (Int, Double)?
+        for y in 6..<(h - 7) {
+            var sum = 0.0, pos = 0, neg = 0
+            for x in 0..<w {
+                // Zeilen im Bitmap: CIImage hat den Ursprung unten, gerendert wird von oben
+                let d = Double(px[(y + 1) * w + x]) - Double(px[y * w + x])
+                sum += abs(d)
+                if d > 4 { pos += 1 } else if d < -4 { neg += 1 }
+            }
+            let consistent = Double(max(pos, neg)) / Double(w)
+            let strength = sum / Double(w) / 255
+            if consistent > 0.75 && strength > 0.05, strength > (best?.1 ?? 0) { best = (y, strength) }
+        }
+        guard let b = best else { return nil }
+        return (CGFloat(b.0) + 0.5) / CGFloat(h)
+    }
+
+    /// Nähe der Motive aus dem Tiefenmodell (hell = nah)
+    static func depth(_ subjects: inout [Subject], in image: CIImage) {
+        guard !subjects.isEmpty, let d = ModelKit.shared.depth(image) else { return }
+        let w = 32, h = 32
+        let e = d.extent
+        let small = Composer.origin(d).transformed(by: CGAffineTransform(scaleX: CGFloat(w) / e.width, y: CGFloat(h) / e.height))
+        var px = [UInt8](repeating: 0, count: w * h)
+        Composer.ctx.render(small, toBitmap: &px, rowBytes: w, bounds: CGRect(x: 0, y: 0, width: w, height: h),
+                            format: .L8, colorSpace: CGColorSpaceCreateDeviceGray())
+        for i in subjects.indices {
+            let b = subjects[i].box
+            var sum = 0.0, n = 0.0
+            for y in Int(b.minY * CGFloat(h))..<max(Int(b.minY * CGFloat(h)) + 1, Int(b.maxY * CGFloat(h))) where y >= 0 && y < h {
+                for x in Int(b.minX * CGFloat(w))..<max(Int(b.minX * CGFloat(w)) + 1, Int(b.maxX * CGFloat(w))) where x >= 0 && x < w {
+                    sum += Double(px[y * w + x]); n += 1
+                }
+            }
+            if n > 0 { subjects[i].near = sum / n / 255 }
+        }
     }
 
     /// Entscheidung ohne Apple Intelligence
@@ -197,7 +264,8 @@ enum ScanAdvisor {
         for (i, s) in subjects.enumerated() {
             let size = Int((s.box.width * s.box.height * 100).rounded())
             let kind = s.kind == .object ? (s.name ?? "Objekt") : "Person"
-            lines.append("\(i): \(kind), \(ScanBrain.positionWords(s.box)), \(size) % der Bildfläche")
+            let depthWord = s.near.map { $0 > 0.66 ? ", vorne" : ($0 < 0.33 ? ", hinten" : ", Mitte") } ?? ""
+            lines.append("\(i): \(kind), \(ScanBrain.positionWords(s.box)), \(size) % der Bildfläche\(depthWord)")
         }
         var bestText = "Das ganze Bild ist laut Bewertung schon gut."
         if let b = best, b.rect.width < 0.999 {

@@ -347,6 +347,7 @@ final class EditorModel: ObservableObject {
             }
             if params.contrast != 0 { moved.append("Kontrast") }
             if params.crop != aiCrop { moved.append("Zuschnitt") }
+            if let ai = aiCrop, params.crop != ai { CropTaste.learn(chosen: params.crop, over: ai, subject: nil) }
             DevLog.shared.recordChoice(DevLog.Choice(labels: params.autoLabels ?? [], auto: auto, kept: kept, changedSliders: moved))
         }
         item.params = params

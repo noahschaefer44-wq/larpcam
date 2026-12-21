@@ -86,6 +86,18 @@ final class CameraModel: NSObject, ObservableObject {
     @Published var scanHint: String?
     /// Stimmung, die Apple Intelligence zur Szene vorschlägt
     var aiLook: String?
+    /// Rahmen und Motiv des letzten Scans, zum Lernen beim Auslösen
+    var scanFrame: CGRect?
+    var scanSubject: CGRect?
+    private var autoShotNow = false
+    // Bewegungssensor für die Rahmenverfolgung
+    fileprivate let gyroLock = NSLock()
+    fileprivate var gyroAcc = CGPoint.zero
+    /// gelernter Faktor: Drehung (im Sichtwinkel) zu Bildverschiebung, je Achse
+    private var gyroK = CGPoint(x: 1, y: 1)
+    private var coastUntil: CFTimeInterval = 0
+    private var lastTrackMid: CGPoint?
+    private var hapticPre = false
     @Published var rgbHist: [[Float]] = []
     @Published var faceDark = false
     /// Kamerasteuerung zeigt ihr Overlay: eigene Leisten ausblenden
@@ -430,6 +442,11 @@ final class CameraModel: NSObject, ObservableObject {
             self.pitch += (p - self.pitch) * 0.25
             let rate = m.rotationRate
             let speed = sqrt(rate.x * rate.x + rate.y * rate.y + rate.z * rate.z)
+            // Drehung sammeln, damit der Rahmen beim Schwenken vorausläuft
+            self.gyroLock.lock()
+            self.gyroAcc.x += rate.y / 60
+            self.gyroAcc.y += rate.x / 60
+            self.gyroLock.unlock()
             self.motionTick(speed: speed)
             self.updateAligned()
             self.modeMotion(gravity: g, speed: speed)
@@ -654,11 +671,14 @@ final class CameraModel: NSObject, ObservableObject {
             if reachedSince == nil { reachedSince = Date() }
             let t = Date().timeIntervalSince(reachedSince!)
             autoShot = min(1, t / 1.0)
+            if t >= 0.6 && autoShot < 0.99 && !hapticPre { hapticPre = true; UIImpactFeedbackGenerator(style: .rigid).impactOccurred() }
             if t >= 1.0 {
+                hapticPre = false
                 reachedSince = nil
                 autoShot = 0
                 cooldownUntil = Date().addingTimeInterval(2.5)
                 DevLog.shared.log("capture", "automatisch: Ziel erreicht und ruhig")
+                autoShotNow = true
                 capture()
             }
         } else {
@@ -684,6 +704,15 @@ final class CameraModel: NSObject, ObservableObject {
             params.crop = c
         }
         params.aiLook = aiLook
+        // Geschmack lernen: Rahmen angesteuert und ausgelöst = Rahmen war gut; vorher selbst ausgelöst = lieber so
+        if let sf = scanFrame, mode.guided, !mode.isVideo {
+            if aligned { CropTaste.learn(chosen: sf, over: CGRect(x: 0, y: 0, width: 1, height: 1), subject: scanSubject, strength: autoShotNow ? 0.3 : 0.6) }
+            else if guide == .guiding, let c = plan?.crop, c.width < 0.95 {
+                CropTaste.learn(chosen: CGRect(x: 0, y: 0, width: 1, height: 1), over: sf, subject: scanSubject, strength: 0.6)
+            }
+            scanFrame = nil
+        }
+        autoShotNow = false
         if let d = device {
             params.fov = Double(d.activeFormat.videoFieldOfView)
             params.zoomFactor = Double(d.videoZoomFactor)
@@ -796,8 +825,31 @@ final class CameraModel: NSObject, ObservableObject {
 
         // 2 Rahmen verfolgen, ohne neu zu wählen
         var state = guideState
+        // Bewegungssensor: Verschiebung seit dem letzten Bild vorhersagen
+        gyroLock.lock(); let g = gyroAcc; gyroAcc = .zero; gyroLock.unlock()
+        var pred = CGPoint.zero
+        var unit = CGPoint.zero
+        if let d = device {
+            let f = Double(d.activeFormat.videoFieldOfView) * .pi / 180
+            let z = Double(max(1, d.videoZoomFactor))
+            let fovH = f / z, fovW = 2 * atan(tan(f / 2) * 0.75) / z
+            unit = CGPoint(x: Double(g.x) / fovW, y: Double(g.y) / fovH)
+            pred = CGPoint(x: unit.x * gyroK.x, y: unit.y * gyroK.y)
+        }
         if state == .guiding, frameRect != nil {
+            if let fr = frameRect, abs(pred.x) + abs(pred.y) > 0.002 {
+                frameRect = fr.offsetBy(dx: pred.x, dy: pred.y)
+            }
             if let tb = track(pb) {
+                coastUntil = 0
+                // Faktor nachlernen: was der Tracker sah gegen das, was der Sensor vorhersagte
+                let mid = CGPoint(x: toVis(tb).midX, y: toVis(tb).midY)
+                if let last = lastTrackMid {
+                    let obs = CGPoint(x: mid.x - last.x, y: mid.y - last.y)
+                    if abs(unit.x) > 0.01 { gyroK.x = max(-3, min(3, gyroK.x + 0.15 * (obs.x / unit.x - gyroK.x))) }
+                    if abs(unit.y) > 0.01 { gyroK.y = max(-3, min(3, gyroK.y + 0.15 * (obs.y / unit.y - gyroK.y))) }
+                }
+                lastTrackMid = mid
                 // Rahmen klebt am Motiv: Motivbox vom Tracker, Rahmen mit festem Versatz daran
                 let sb = toVis(tb)
                 let target = CGRect(x: sb.minX + frameRel.minX * sb.width, y: sb.minY + frameRel.minY * sb.height,
@@ -811,8 +863,19 @@ final class CameraModel: NSObject, ObservableObject {
                 } else {
                     frameRect = target
                 }
+            } else if let fr = frameRect, coastUntil == 0 || now < coastUntil {
+                // Tracker kurz verloren: mit dem Bewegungssensor weiterführen und dort neu ansetzen
+                if coastUntil == 0 { coastUntil = now + 1.5; DevLog.shared.log("track", "Sensor übernimmt") }
+                lastTrackMid = nil
+                let sub = CGRect(x: fr.minX - frameRel.minX / frameRel.width * fr.width,
+                                 y: fr.minY - frameRel.minY / frameRel.height * fr.height,
+                                 width: fr.width / frameRel.width, height: fr.height / frameRel.height)
+                    .intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
+                if sub.width > 0.02 && sub.height > 0.02 { startTracker(toFull(sub)) }
             } else {
                 // Rahmen verloren: an der letzten Stelle neu suchen
+                coastUntil = 0
+                lastTrackMid = nil
                 lastLostFrame = frameRect
                 frameRect = nil
                 filter.reset()
@@ -949,7 +1012,13 @@ final class CameraModel: NSObject, ObservableObject {
         let tooWeak = subjects.isEmpty || (fullScore?.utility == true && !hasPerson)
 
         var brain = subjects.map { ScanBrain.Subject(box: $0.box, kind: $0.kind, name: nil) }
-        if GAIC.shared.available, !tooWeak, let ranked = ScanBrain.rank(small, subjects: brain) {
+        // Wärme-Schutz: heißes iPhone rechnet weniger (ein Bild, keine Tiefe)
+        let hot = ProcessInfo.processInfo.thermalState.rawValue >= 2
+        if GAIC.shared.available, !tooWeak, !hot {
+            ScanBrain.depth(&brain, in: small)
+        }
+        if hot { DevLog.shared.log("wärme", "iPhone heiß, Scan rechnet sparsam") }
+        if GAIC.shared.available, !tooWeak, let ranked = ScanBrain.rank(hot ? [small] : frames, subjects: brain) {
             // GAIC bewertet, Apple Intelligence wählt das Motiv und spricht, die Regeln entscheiden
             ScanBrain.name(&brain, in: small)
             let labels = AutoRecipe.classify(small).prefix(6).map { $0.0 }
@@ -1039,10 +1108,17 @@ final class CameraModel: NSObject, ObservableObject {
                               width: f.width / sub.width, height: f.height / sub.height)
             startTracker(toFull(sub))
         } else { tracker = nil }
-        let hintCopy = hint, lookCopy = aiLook
+        let hintCopy = hint, lookCopy = aiLook, frameCopy = frame, subjCopy = frameSubject
         DispatchQueue.main.async {
             self.scanHint = hintCopy
             self.aiLook = lookCopy
+            self.scanFrame = frameCopy
+            self.scanSubject = subjCopy
+            // Ziel erreicht: kurz vibrieren, Fokus und Belichtung aufs Motiv in der Mitte
+            if state == .reached && self.guide == .guiding && earnedNow {
+                UINotificationFeedbackGenerator().notificationOccurred(.success)
+                self.focusTap(at: CGPoint(x: 0.5, y: 0.5))
+            }
             self.guide = state
             self.weakScene = state == .weak
             self.plan = frame.map { self.guidePlan($0) } ?? (state == .reached ? self.guidePlan(Composer.full) : nil)
@@ -1056,6 +1132,7 @@ final class CameraModel: NSObject, ObservableObject {
         let c = p.crop
         guard abs(c.midX - 0.5) < 0.06, abs(c.midY - 0.5) < 0.06, max(c.width, c.height) < 0.88 else { return }
         zoomingUntil = Date().addingTimeInterval(1.5)
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
         sessionQ.async {
             guard (try? d.lockForConfiguration()) != nil else { return }
             let maxZoom = min(d.maxAvailableVideoZoomFactor, self.baseZoom * 10)
@@ -1472,7 +1549,7 @@ extension CameraModel {
         }
 
         // Szene erkennen: Modus vorschlagen, passende Rollen
-        if m.guided && !m.isVideo, now - lastClassify > 1.5 {
+        if m.guided && !m.isVideo, now - lastClassify > (ProcessInfo.processInfo.thermalState.rawValue >= 2 ? 4 : 1.5) {
             lastClassify = now
             // Motiv benennen: Ausschnitt im Rahmen, sonst das ganze Bild
             var region = vis

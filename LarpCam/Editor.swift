@@ -64,7 +64,7 @@ enum AutoEdit {
                         let k = ScanBrain.inside(r, s.box)
                         if k < 0.95 { continue }
                     } else if let s = info, ScanBrain.inside(r, s.box) < 0.85 { continue }
-                    if scores[i] > scores[bestI] { bestI = i }
+                    if scores[i] + CropTaste.bonus(r, subject: info?.box) > scores[bestI] + CropTaste.bonus(rects[bestI], subject: info?.box) { bestI = i }
                 }
                 let gain = scores[bestI] - full
                 best = gain > max(0.06, 0.5 * spread) ? rects[bestI] : Composer.full
