@@ -448,10 +448,6 @@ struct CameraScreen: View {
                         }
                     })))
             }
-            if m == .cinema {
-                t.append(Tool(id: "Unschärfe", icon: "camera.aperture", value: fNumber(cam.cinemaBlur), active: true,
-                              kind: .slider(0...1, cam.cinemaBlur, { fNumber($0) }, { cam.setCinemaBlur($0) })))
-            }
             if m == .timelapse && !rec {
                 let speeds = ["15×", "30×", "60×", "120×"]
                 t.append(Tool(id: "Tempo", icon: "speedometer", value: "\(settings.timelapseEvery)×", kind: .choice(

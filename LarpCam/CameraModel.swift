@@ -2094,7 +2094,7 @@ extension CameraModel {
         let audio = video && settings.videoAudio && (m == .cinema || (m == .video && !settings.speedRamp))
         let stab = settings.videoStab && m != .timelapse
         let follow = settings.videoFollow && (m == .video || m == .slowmo)
-        fx.cinema = m == .cinema
+        fx.cinema = false   // automatische Hintergrund-Unschärfe entfernt
         fx.blur = cinemaBlur
         fx.setMask(nil)
         fx.setLook(look, lut: lut)
@@ -2261,10 +2261,6 @@ extension CameraModel {
         let m = DispatchQueue.main.sync { self.mode }
         guard m.isVideo else { return }
         fx.setSubject(subject)
-        if m == .cinema, now - lastCinema > 0.15 {
-            lastCinema = now
-            fx.setMask(VideoFX.cinemaMask(full, focus: cinemaFocus))
-        }
         if !isRecordingFlag {
             let shot: SceneShot? = DispatchQueue.main.sync {
                 guard let p = self.scenePlan, p.shots.indices.contains(self.sceneIndex) else { return nil }

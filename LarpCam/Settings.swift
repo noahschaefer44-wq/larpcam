@@ -319,7 +319,7 @@ struct SettingsScreen: View {
                     Toggle("Motiv digital mitziehen", isOn: $s.videoFollow)
                     Toggle("Live-Tipps beim Filmen", isOn: $s.videoTips)
                 } header: { Text("Video") } footer: {
-                    Text("Zeitlupe nimmt mit bis zu 240 Bildern pro Sekunde in HD auf, Zeitraffer in 4K. Kino filmt in HD mit 24 Bildern und macht den Hintergrund unscharf. Mitziehen schneidet etwa ein Fünftel vom Rand ab, damit das Motiv im Bild bleibt.")
+                    Text("Zeitlupe nimmt mit bis zu 240 Bildern pro Sekunde in HD auf, Zeitraffer in 4K. Kino filmt in HD mit 24 Bildern im Breitbild-Format. Mitziehen schneidet etwa ein Fünftel vom Rand ab, damit das Motiv im Bild bleibt.")
                 }
 
                 ModelSection()
