@@ -53,7 +53,7 @@ enum ScanBrain {
 
     /// GAIC-Bewertung aller Ausschnitte mit den Regeln. Mehrere Bilder werden gemittelt, damit ein
     /// kurzes Wackeln den Vorschlag nicht kippt. Dazu: dein gelernter Geschmack und die Horizont-Regel.
-    static func rank(_ images: [CIImage], subjects: [Subject]) -> (cands: [Candidate], full: Float, spread: Float, ms: Double)? {
+    static func rank(_ images: [CIImage], subjects: [Subject], avoid: [CGRect] = []) -> (cands: [Candidate], full: Float, spread: Float, ms: Double)? {
         let t0 = CACurrentMediaTime()
         guard let image = images.last else { return nil }
         let ar = image.extent.width / max(image.extent.height, 1)
@@ -87,6 +87,8 @@ enum ScanBrain {
             }
             guard ok else { continue }
             if !subjects.isEmpty && keeps.isEmpty && r.width < 0.999 { continue }
+            // Serie: schon fotografierte Rahmen nicht noch einmal vorschlagen
+            if avoid.contains(where: { SceneAnalyzer.iou($0, r) > 0.55 }) { continue }
             // Hauptmotiv dieses Ausschnitts: Menschen vor Objekten, dann nah und groß
             let main = keeps.max { a, b in weight(subjects[a]) < weight(subjects[b]) }
             var total = s + CropTaste.bonus(r, subject: main.map { subjects[$0].box }) * max(1, spread / 0.1)

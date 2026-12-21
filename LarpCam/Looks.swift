@@ -38,6 +38,12 @@ struct LookRecipe: Identifiable {
         p.gradeMidAmount = 0
         p.grain = grain; p.halation = halation; p.vignette = vignette
         p.curve = LookRecipe.compose(curve, black: d.black, white: d.white, strength: levels)
+        if !isMono && look != .night {
+            // Schwarz leicht offen, Weiß knapp unter dem Anschlag, wie im Mittel der Profi-Fotos (halbe Stärke)
+            let tg = DevTargets.shared
+            let lo = min(0.05, tg.p1 * 0.5), hi = max(0.93, 1 - (1 - tg.p99) * 0.5)
+            p.curve = p.curve.map { ((lo + $0 * (hi - lo)) * 1000).rounded() / 1000 }
+        }
         p.recipe = name
     }
 

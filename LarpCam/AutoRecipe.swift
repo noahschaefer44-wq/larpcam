@@ -16,6 +16,10 @@ struct DevTargets {
     var p50Normal = 0.46
     var p50LowKey = 0.3
     var colorful = 30.0
+    var range = 0.6
+    /// Profis lassen Schwarz leicht offen und Weiß unter dem Anschlag (Filmcharakter, keine ausgefressenen Lichter)
+    var p1 = 0.06
+    var p99 = 0.9
 
     static let shared: DevTargets = {
         guard let u = Bundle.main.url(forResource: "dev_targets", withExtension: "json")
@@ -27,6 +31,9 @@ struct DevTargets {
         if let v = raw["p50Normal"] as? Double, (0.35...0.55).contains(v) { t.p50Normal = v }
         if let v = raw["p50LowKey"] as? Double, (0.15...0.32).contains(v) { t.p50LowKey = v }
         if let v = raw["colorful"] as? Double, (15...60).contains(v) { t.colorful = v }
+        if let v = raw["range"] as? Double, (0.35...0.8).contains(v) { t.range = v }
+        if let v = raw["p1"] as? Double, (0...0.12).contains(v) { t.p1 = v }
+        if let v = raw["p99"] as? Double, (0.8...1).contains(v) { t.p99 = v }
         return t
     }()
 }
@@ -51,6 +58,9 @@ enum AutoRecipe {
         var blueShare = 0.0
         var range: Double { p95 - p5 }
     }
+
+    private static let lastLock = NSLock()
+    private static var last: (time: Date, look: String, labels: Set<String>, colorfulness: Double)?
 
     static func classify(_ image: CIImage) -> [(String, Float)] {
         let req = VNClassifyImageRequest()
@@ -262,11 +272,34 @@ enum AutoRecipe {
             recipe.grain = max(recipe.grain, 0.12)
         }
         // Gelernt: hat der Nutzer diesen Look oft gegen einen anderen getauscht, den nehmen
-        if let pref = DevLog.preferred(instead: recipe.name), var alt = LookRecipe.named(pref) {
+        // Serie: gleiche Szene kurz hintereinander bekommt denselben Look, damit die Fotos zusammenpassen
+        let labelSet = Set(labels.prefix(4).map { $0.0 })
+        AutoRecipe.lastLock.lock()
+        let last = AutoRecipe.last
+        AutoRecipe.lastLock.unlock()
+        var series = false
+        if let l = last, Date().timeIntervalSince(l.time) < 90, !l.labels.isDisjoint(with: labelSet),
+           abs(l.colorfulness - st.colorfulness) < 15, let same = LookRecipe.named(l.look), same.isMono == recipe.isMono {
+            recipe = same
+            series = true
+        }
+        if let pref = DevLog.preferred(instead: recipe.name), !series, var alt = LookRecipe.named(pref) {
             alt.grain = min(alt.grain, recipe.grain + 0.05)
             recipe = alt
         }
+        // An Profi-Fotos angepasst: Farbe und Kontrast zum Ziel hin schieben, nicht darüber hinaus
+        let tg = DevTargets.shared
+        if !recipe.isMono {
+            let colourGap = (tg.colorful - st.colorfulness) / max(tg.colorful, 1)
+            recipe.vibrance += max(-0.12, min(0.1, colourGap * 0.15))
+            if st.range < tg.range * 0.8 { recipe.levels = min(1, recipe.levels + 0.25) }
+        }
         recipe.apply(to: &out)
+        if faces > 0.02 && !recipe.isMono { out.lookAmount = 0.8 }   // Porträts: Look etwas zurücknehmen
+        if st.clipped > 0.004 { out.highlights = min(out.highlights, -0.15) }
+        AutoRecipe.lastLock.lock()
+        AutoRecipe.last = (Date(), recipe.name, labelSet, st.colorfulness)
+        AutoRecipe.lastLock.unlock()
         // Haut schützen, wenn Gesichter im Bild sind
         if faces > 0.005 { out.skinProtect = 0.7 }
         // Dunkle Szenen oder hohe ISO: vor dem Korn entrauschen
@@ -280,7 +313,7 @@ enum AutoRecipe {
             rec.faces = faces
             rec.colorfulness = st.colorfulness; rec.cast = st.cast; rec.p1 = st.p1; rec.p50 = st.p50; rec.p99 = st.p99
             rec.range = st.range; rec.clipped = st.clipped
-            rec.look = recipe.name; rec.reason = why + aiNote
+            rec.look = recipe.name; rec.reason = why + aiNote + (series ? " · wie das Foto davor (Serie)" : "")
             rec.exposure = d.exposure; rec.temperature = d.temperature; rec.tint = d.tint; rec.black = d.black; rec.white = d.white
             DevLog.shared.develop(rec)
         }

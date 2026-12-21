@@ -91,6 +91,12 @@ final class CameraModel: NSObject, ObservableObject {
     /// Rahmen und Motiv des letzten Scans, zum Lernen beim Auslösen
     var scanFrame: CGRect?
     var scanSubject: CGRect?
+    /// Zoom vor dem Scan, damit nach dem Foto wieder die ganze Szene zu sehen ist
+    private var zoomBeforeGuide: CGFloat?
+    /// Rahmen der letzten Fotos (in der Ansicht vor dem Heranzoomen) und wann
+    private var recentShots: [(CGRect, Date)] = []
+    /// nur auf analysisQ: Rahmen, die der Scan nicht noch einmal vorschlagen soll
+    private var avoidFrames: [CGRect] = []
     private var autoShotNow = false
     // Bewegungssensor für die Rahmenverfolgung
     fileprivate let gyroLock = NSLock()
@@ -477,13 +483,36 @@ final class CameraModel: NSObject, ObservableObject {
         analysisQ.async { self.wantedFrame = .some(nil); self.guideState = .idle }
     }
 
+    /// Nach dem Foto: Führung beenden und zurückzoomen, damit das nächste Foto nicht sofort wieder auslöst
+    private func resetAfterShot() {
+        plan = nil
+        guide = .idle
+        aligned = false
+        scanHint = nil
+        earnedMain = false
+        reachedSince = nil
+        autoShot = 0
+        analysisQ.async {
+            self.guideState = .idle; self.frameRect = nil; self.tracker = nil
+            self.earnedReach = false; self.filter.reset(); self.coastUntil = 0
+        }
+        if let z = zoomBeforeGuide {
+            zoomBeforeGuide = nil
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { self.selectLens(z) }
+        }
+    }
+
     /// Szene neu scannen: die KI wählt das beste Bild und legt einen festen Rahmen darauf
     func scan() {
         guard userFrame == nil else { return }
         userFrame = nil
         guide = .scanning
         weakScene = false
-        analysisQ.async { self.scanRequested = true; self.guideState = .scanning; self.scanStarted = CACurrentMediaTime() }
+        if zoomBeforeGuide == nil { zoomBeforeGuide = zoom }
+        // Serie: Rahmen der letzten Fotos merken, damit der nächste Scan eine neue Variante vorschlägt
+        recentShots.removeAll { Date().timeIntervalSince($0.1) > 45 }
+        let recent = recentShots.map { $0.0 }
+        analysisQ.async { self.scanRequested = true; self.guideState = .scanning; self.scanStarted = CACurrentMediaTime(); self.avoidFrames = recent }
         DevLog.shared.log("scan", "gestartet")
         ScanAdvisor.prewarm()
         GAIC.shared.warmUp()
@@ -719,9 +748,13 @@ final class CameraModel: NSObject, ObservableObject {
             else if guide == .guiding, let c = plan?.crop, c.width < 0.95 {
                 CropTaste.learn(chosen: CGRect(x: 0, y: 0, width: 1, height: 1), over: sf, subject: scanSubject, strength: 0.6)
             }
+            if aligned || autoShotNow { recentShots.append((sf, Date())) }
             scanFrame = nil
         }
         autoShotNow = false
+        if mode.guided, !mode.isVideo, guide == .guiding || guide == .reached {
+            resetAfterShot()
+        }
         if let d = device {
             params.fov = Double(d.activeFormat.videoFieldOfView)
             params.zoomFactor = Double(d.videoZoomFactor)
@@ -1026,6 +1059,7 @@ final class CameraModel: NSObject, ObservableObject {
         }
         let subjects = stable.isEmpty ? latest : stable
         let tSubjects = CACurrentMediaTime()
+        let avoidNow = analysisQ.sync { avoidFrames }
         guard let fullCG = Composer.ctx.createCGImage(small, from: small.extent) else { return }
         let fullScore = Aesthetics.evaluateSync(fullCG)
 
@@ -1037,7 +1071,8 @@ final class CameraModel: NSObject, ObservableObject {
         var aiLook: String?
         let hasPerson = subjects.contains { $0.kind != .object }
         let full = fullScore?.score ?? 0
-        let tooWeak = subjects.isEmpty || (fullScore?.utility == true && !hasPerson)
+        // Ohne erkanntes Motiv entscheidet GAIC allein; schwach ist nur ein Gebrauchsfoto ohne Menschen
+        let tooWeak = (fullScore?.utility == true && !hasPerson) || (subjects.isEmpty && !GAIC.shared.available)
 
         var brain = subjects.map { ScanBrain.Subject(box: $0.box, kind: $0.kind, name: nil) }
         // Wärme-Schutz: heißes iPhone rechnet weniger (ein Bild, keine Tiefe)
@@ -1046,7 +1081,7 @@ final class CameraModel: NSObject, ObservableObject {
             ScanBrain.depth(&brain, in: small)
         }
         if hot { DevLog.shared.log("wärme", "iPhone heiß, Scan rechnet sparsam") }
-        if GAIC.shared.available, !tooWeak, let ranked = ScanBrain.rank(hot ? [small] : frames, subjects: brain) {
+        if GAIC.shared.available, !tooWeak, let ranked = ScanBrain.rank(hot ? [small] : frames, subjects: brain, avoid: avoidNow) {
             // GAIC bewertet, Apple Intelligence wählt das Motiv und spricht, die Regeln entscheiden
             ScanBrain.name(&brain, in: small)
             let labels = AutoRecipe.classify(small).prefix(6).map { $0.0 }
@@ -1071,6 +1106,9 @@ final class CameraModel: NSObject, ObservableObject {
             hint = frame == nil ? nil : (ai?.hint ?? ScanBrain.fallbackHint(frame: frame, subject: d.subject.map { brain[$0] }, style: style))
             aiLook = ai?.look
             state = frame == nil ? .reached : .guiding
+            // Kein guter Rahmen und das ganze Bild ist auch schwach: ehrlich sagen statt etwas vorzuschlagen
+            if frame == nil, subjects.isEmpty, (fullScore?.score ?? 0) < -0.3 { state = .weak }
+            if frame == nil, !avoidNow.isEmpty, state == .reached { hint = "Keine neue Variante hier, dreh dich weiter" }
             devCands = ranked.cands.sorted { $0.score > $1.score }.prefix(40).map {
                 DevLog.ScanCandidate(x: $0.rect.minX, y: $0.rect.minY, w: $0.rect.width, h: $0.rect.height, rule: 0, score: Double($0.score))
             }
