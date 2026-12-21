@@ -58,10 +58,10 @@ enum ScanBrain {
         guard let image = images.last else { return nil }
         let ar = image.extent.width / max(image.extent.height, 1)
         // gleiches Seitenverhältnis wie der Sucher: ganzes Bild bis gut doppelter Zoom
-        let rects = GAIC.anchors(aspect: ar, imageAspect: ar, steps: 11, minEdge: 0.45, positions: 7)
+        let rects = GAIC.anchors(aspect: ar, imageAspect: ar, steps: 9, minEdge: 0.45, positions: 6)
         var sum = [Float](repeating: 0, count: rects.count)
         var used = 0
-        for img in images.suffix(3) {
+        for img in images.suffix(2) {
             guard let F = GAIC.shared.features(img), let sc = GAIC.shared.score(F, crops: rects) else { continue }
             for i in sum.indices { sum[i] += sc[i] }
             used += 1
@@ -257,7 +257,7 @@ enum ScanAdvisor {
 
     /// Fragt das Sprachmodell auf dem Gerät. Wartet höchstens `timeout` Sekunden.
     static func ask(subjects: [ScanBrain.Subject], labels: [String], best: ScanBrain.Candidate?, full: Float,
-                    style: HintStyle, timeout: Double = 2.5) -> Answer? {
+                    style: HintStyle, timeout: Double = 2.5, late: ((Answer) -> Void)? = nil) -> Answer? {
         #if canImport(FoundationModels)
         guard #available(iOS 26.0, *), available, !subjects.isEmpty else { return nil }
         var lines: [String] = []
@@ -286,7 +286,7 @@ enum ScanAdvisor {
         \(bestText)
         Hinweis: \(length).
         """
-        final class Box: @unchecked Sendable { var a: Answer? }
+        final class Box: @unchecked Sendable { var a: Answer?; var timedOut = false; let lock = NSLock() }
         let box = Box()
         let sem = DispatchSemaphore(value: 0)
         let t0 = CACurrentMediaTime()
@@ -295,16 +295,22 @@ enum ScanAdvisor {
                 let r = try await session().respond(to: prompt, generating: ScanAdvice.self)
                 let c = r.content
                 let idx = (0..<subjects.count).contains(c.hauptmotiv) ? c.hauptmotiv : nil
-                box.a = Answer(subject: idx, hint: c.hinweis.trimmingCharacters(in: .whitespacesAndNewlines).trimmingCharacters(in: CharacterSet(charactersIn: "\"„“")),
+                let a = Answer(subject: idx, hint: c.hinweis.trimmingCharacters(in: .whitespacesAndNewlines).trimmingCharacters(in: CharacterSet(charactersIn: "\"„“")),
                                look: c.look, ms: (CACurrentMediaTime() - t0) * 1000)
+                box.lock.lock()
+                let tooLate = box.timedOut
+                box.a = a
+                box.lock.unlock()
+                if tooLate { late?(a) }
             } catch {
                 DevLog.shared.log("ki", "Apple Intelligence Fehler: \(error)")
             }
             sem.signal()
         }
         if sem.wait(timeout: .now() + timeout) == .timedOut {
-            DevLog.shared.log("ki", "Apple Intelligence zu langsam (> \(timeout) s)")
-            return nil
+            box.lock.lock(); box.timedOut = true; let a = box.a; box.lock.unlock()
+            if a == nil { DevLog.shared.log("ki", "Apple Intelligence braucht länger als \(timeout) s, Rahmen kommt ohne sie") }
+            return a
         }
         return box.a
         #else

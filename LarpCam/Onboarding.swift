@@ -290,7 +290,7 @@ struct OnboardingView: View {
         let titles = ["Kamerazugriff", "Deine KI", "Automatik", "Beim Filmen"]
         let texts = [
             "LarpCam begleitet deine Komposition in Echtzeit. Erlaube den Kamerazugriff, um zu starten.",
-            "Sie entscheidet, welcher Ausschnitt am schönsten ist. Änderbar in den Einstellungen.",
+            "Den Ausschnitt findet GAIC, ein Netz, das auf von Menschen bewerteten Bildausschnitten trainiert ist. Apple Intelligence wählt das Motiv und spricht mit dir. Hier wählst du nur, wie die Bildwertung rechnet.",
             "Wie viel LarpCam von selbst macht. Alles lässt sich später ändern.",
             "Was im Sucher steht, während du filmst."
         ]

@@ -137,7 +137,7 @@ enum SceneAnalyzer {
 
     /// Alle lohnenden Motive einer Szene: Gesichter, Personen und einzelne Objekte.
     /// Für den Scan, der daraus das beste Bild wählt (etwa eines von mehreren Autos).
-    static func subjects(_ image: CIImage) -> [SceneInfo] {
+    static func subjects(_ image: CIImage, precise: Bool = true) -> [SceneInfo] {
         let attention = VNGenerateAttentionBasedSaliencyImageRequest()
         let objectness = VNGenerateObjectnessBasedSaliencyImageRequest()
         let faces = VNDetectFaceLandmarksRequest()
@@ -172,7 +172,7 @@ enum SceneAnalyzer {
                                  gaze: 0, joints: [], heat: heat, symmetry: symmetry))
         }
         // Genaue Objektumrisse aus Apples Vordergrund-Masken (iOS 17): pro Instanz die Box aus der Maske
-        if #available(iOS 17.0, *) {
+        if precise, #available(iOS 17.0, *) {
             for b in foregroundBoxes(image) where area(b) > 0.004 && area(b) < 0.85 {
                 if out.contains(where: { iou($0.box, b) > 0.45 }) { continue }
                 out.append(SceneInfo(kind: .object, box: b, point: CGPoint(x: b.midX, y: b.midY),

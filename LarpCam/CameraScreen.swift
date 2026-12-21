@@ -429,9 +429,6 @@ struct CameraScreen: View {
     private var calloutText: String? {
         if cam.mode.isVideo || cam.countdown != nil || cam.recording != nil || showTools || showControls { return nil }
         if cam.aligned && !settings.autoCapture { return "Jetzt auslösen" }
-        if cam.mode == .auto && cam.userFrame == nil && (cam.guide == .idle || cam.guide == .weak || cam.guide == .lost) && !settings.autoScan {
-            return "Zum Scannen tippen"
-        }
         return nil
     }
 
@@ -612,7 +609,7 @@ struct CameraScreen: View {
             if cam.denied {
                 deniedView
             } else if let r = cam.renderer {
-                MetalViewfinder(renderer: r, plan: cam.plan, roll: cam.roll, showLevel: !cam.flat && settings.showLevel && hud,
+                MetalViewfinder(renderer: r, plan: cam.plan, roll: cam.roll, showLevel: !cam.flat && abs(cam.pitch) < 35 && settings.showLevel && hud,
                                 look: cam.look, lutID: cam.lut, aligned: cam.aligned,
                                 grid: gridIndex, peaking: peakingOn, peakColor: peakColor,
                                 zebra: settings.zebra, zebraLevel: settings.zebraLevel, falseColor: settings.falseColor,
@@ -714,7 +711,7 @@ struct CameraScreen: View {
                     SceneCard(plan: plan, index: cam.sceneIndex, hint: cam.sceneHint,
                               progress: cam.videoRecording ? min(1, cam.videoTime / plan.shots[cam.sceneIndex].seconds) : nil,
                               skip: { cam.skipShot() }, cancel: { cam.cancelScene() })
-                } else if !cam.mode.isVideo && cam.mode.guided {
+                } else if !cam.mode.isVideo && cam.mode.guided && (cam.guide != .idle || cam.subject != nil) {
                     subjectPill
                 }
                 if let t = cam.toast {
@@ -860,7 +857,7 @@ struct CameraScreen: View {
             break
         }
         if cam.mode == .pose {
-            if !cam.flat && settings.showLevel && abs(cam.roll) > 1.5 { return .text("Handy gerade halten") }
+            if !cam.flat && abs(cam.pitch) < 35 && settings.showLevel && abs(cam.roll) > 1.5 { return .text("Handy gerade halten") }
             guard let r = cam.poseResult else { return .text("Stell dich ganz ins Bild") }
             if r.score < 0.8 { return .text("Rolle nachstellen  \(Int(r.score * 100)) %") }
             if settings.autoCapture { return .done("Halten, löst gleich aus") }
@@ -873,7 +870,7 @@ struct CameraScreen: View {
         case .idle: return settings.autoScan ? .text("Kurz stillhalten") : .scan("Tippen zum Scannen")
         default: break
         }
-        if !cam.flat && settings.showLevel && abs(cam.roll) > 1.5 { return .text("Handy gerade halten") }
+        if !cam.flat && abs(cam.pitch) < 35 && settings.showLevel && abs(cam.roll) > 1.5 { return .text("Handy gerade halten") }
         if !cam.flat && !cam.front && abs(cam.pitch) > 6 && abs(cam.pitch) < 25 {
             return .text(cam.pitch > 0 ? "Weniger nach oben kippen" : "Weniger nach unten kippen")
         }

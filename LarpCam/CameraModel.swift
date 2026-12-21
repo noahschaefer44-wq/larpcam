@@ -95,6 +95,9 @@ final class CameraModel: NSObject, ObservableObject {
     // Bewegungssensor für die Rahmenverfolgung
     fileprivate let gyroLock = NSLock()
     fileprivate var gyroAcc = CGPoint.zero
+    fileprivate var gyroTotal = CGPoint.zero
+    private var scanGyro = CGPoint.zero
+    private let scanQ = DispatchQueue(label: "larpcam.scan", qos: .userInitiated)
     /// gelernter Faktor: Drehung (im Sichtwinkel) zu Bildverschiebung, je Achse
     private var gyroK = CGPoint(x: 1, y: 1)
     private var coastUntil: CFTimeInterval = 0
@@ -448,6 +451,8 @@ final class CameraModel: NSObject, ObservableObject {
             self.gyroLock.lock()
             self.gyroAcc.x += rate.y / 60
             self.gyroAcc.y += rate.x / 60
+            self.gyroTotal.x += rate.y / 60
+            self.gyroTotal.y += rate.x / 60
             self.gyroLock.unlock()
             self.motionTick(speed: speed)
             self.updateAligned()
@@ -815,15 +820,20 @@ final class CameraModel: NSObject, ObservableObject {
         // 1 Scan: einmal das beste Bild suchen und festhalten
         if scanRequested {
             // Über gut eine Sekunde sammeln, nur ruhige Bilder zählen
-            if now - lastScanFrame > 0.18 {
+            if now - lastScanFrame > 0.15 {
                 lastScanFrame = now
                 scanFrames.append(Composer.downscaled(visImage, maxSide: 512))
+                gyroLock.lock(); scanGyro = gyroTotal; gyroLock.unlock()
             }
-            if scanFrames.count >= 6 {
+            if scanFrames.count >= 4 {
                 scanRequested = false
                 let frames = scanFrames
                 scanFrames = []
-                runScan(frames)
+                let near = lastLostFrame
+                lastLostFrame = nil
+                let g0 = scanGyro
+                // Rechnen auf eigener Warteschlange: Sucher und Live-Analyse laufen weiter
+                scanQ.async { self.runScan(frames, near: near, gyroAtFrame: g0) }
             }
         }
 
@@ -1004,17 +1014,18 @@ final class CameraModel: NSObject, ObservableObject {
 
     /// Wie bei Framed: alle Motive finden, für jedes die besten Ausschnitte bilden,
     /// von der KI bewerten lassen und das beste als festen Rahmen setzen
-    private func runScan(_ frames: [CIImage]) {
+    private func runScan(_ frames: [CIImage], near: CGRect?, gyroAtFrame: CGPoint) {
         guard let small = frames.last else { return }
-        // Motive aus sechs Bildern: nur was in den meisten davon an derselben Stelle auftaucht, gilt als stabil
-        let all = frames.map { SceneAnalyzer.subjects($0) }
-        let latest = all.last ?? []
+        let tScan = CACurrentMediaTime()
+        // Motive: genaue Erkennung (mit Vordergrund-Masken) nur auf dem letzten Bild,
+        // die Bilder davor schnell, nur um zu prüfen, ob ein Motiv stabil an seinem Platz ist
+        let latest = SceneAnalyzer.subjects(small, precise: true)
+        let earlier = frames.dropLast().map { SceneAnalyzer.subjects($0, precise: false) }
         let stable = latest.filter { s in
-            all.dropLast().filter { other in other.contains { SceneAnalyzer.iou($0.box, s.box) > 0.35 } }.count >= 3
+            earlier.filter { other in other.contains { SceneAnalyzer.iou($0.box, s.box) > 0.3 } }.count >= 2
         }
         let subjects = stable.isEmpty ? latest : stable
-        let near = lastLostFrame
-        lastLostFrame = nil
+        let tSubjects = CACurrentMediaTime()
         guard let fullCG = Composer.ctx.createCGImage(small, from: small.extent) else { return }
         let fullScore = Aesthetics.evaluateSync(fullCG)
 
@@ -1041,7 +1052,15 @@ final class CameraModel: NSObject, ObservableObject {
             let labels = AutoRecipe.classify(small).prefix(6).map { $0.0 }
             let style = HintStyle(rawValue: settings.hintStyle) ?? .reason
             let top = ranked.cands.max { $0.score < $1.score }
-            let ai = ScanAdvisor.ask(subjects: brain, labels: Array(labels), best: top, full: ranked.full, style: style)
+            let ai = ScanAdvisor.ask(subjects: brain, labels: Array(labels), best: top, full: ranked.full, style: style, timeout: 0.7) { late in
+                // kam später: nur Hinweis und Stimmung nachreichen, der Rahmen bleibt
+                DispatchQueue.main.async {
+                    guard self.guide == .guiding else { return }
+                    if let h = late.hint { self.scanHint = h }
+                    if let l = late.look { self.aiLook = l }
+                }
+                DevLog.shared.log("ki", "Apple Intelligence nachgereicht in \(Int(late.ms)) ms: „\(late.hint ?? "")“, Look \(late.look ?? "–")")
+            }
             var d = ScanBrain.decide(ranked, preferred: ai?.subject)
             if let n = near, let alt = ranked.cands.filter({ SceneAnalyzer.iou($0.rect, n) > 0.4 }).max(by: { $0.score < $1.score }),
                let f = d.frame, alt.score >= (ranked.cands.first { $0.rect == f }?.score ?? 0) - 0.3 * ranked.spread {
@@ -1100,6 +1119,22 @@ final class CameraModel: NSObject, ObservableObject {
             }
         }
 
+        DevLog.shared.log("scan", "Motive \(Int((tSubjects - tScan) * 1000)) ms, gesamt \(Int((CACurrentMediaTime() - tScan) * 1000)) ms nach dem Sammeln")
+        analysisQ.async { [self] in
+        // Während gerechnet wurde, hat sich das iPhone bewegt: Rahmen und Motiv mitschieben
+        var frame = frame, frameSubject = frameSubject
+        gyroLock.lock(); let gNow = gyroTotal; gyroLock.unlock()
+        if let d = device {
+            let f = Double(d.activeFormat.videoFieldOfView) * .pi / 180
+            let z = Double(max(1, d.videoZoomFactor))
+            let fovH = f / z, fovW = 2 * atan(tan(f / 2) * 0.75) / z
+            let dx = Double(gNow.x - gyroAtFrame.x) / fovW * gyroK.x, dy = Double(gNow.y - gyroAtFrame.y) / fovH * gyroK.y
+            if abs(dx) + abs(dy) > 0.003 {
+                frame = frame?.offsetBy(dx: dx, dy: dy)
+                frameSubject = frameSubject?.offsetBy(dx: dx, dy: dy)
+                DevLog.shared.log("scan", "Rahmen um \(String(format: "%.3f / %.3f", dx, dy)) nachgeführt")
+            }
+        }
         if DevLog.enabled {
             var rec = DevLog.ScanRecord()
             rec.ms = (CACurrentMediaTime() - scanStarted) * 1000
@@ -1135,6 +1170,7 @@ final class CameraModel: NSObject, ObservableObject {
             self.weakScene = state == .weak
             self.plan = frame.map { self.guidePlan($0) } ?? (state == .reached ? self.guidePlan(Composer.full) : nil)
             if state == .reached && self.settings.haptics { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
+        }
         }
     }
 

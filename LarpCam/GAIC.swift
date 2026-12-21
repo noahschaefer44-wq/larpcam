@@ -61,8 +61,18 @@ final class GAIC {
         return CACurrentMediaTime() - t0
     }
 
+    /// Beim App-Start: Modelle laden und einmal rechnen lassen, damit die Neural Engine ihr Programm
+    /// schon übersetzt hat, bevor der erste Scan kommt (sonst dauert der erste Scan viele Sekunden)
     func warmUp() {
-        DispatchQueue.global(qos: .utility).async { _ = self.load() }
+        DispatchQueue.global(qos: .utility).async {
+            let t0 = CACurrentMediaTime()
+            _ = self.load()
+            let img = CIImage(color: CIColor(red: 0.5, green: 0.5, blue: 0.5)).cropped(to: CGRect(x: 0, y: 0, width: 384, height: 512))
+            if let F = self.features(img) {
+                _ = self.score(F, crops: GAIC.anchors(aspect: 0.75, imageAspect: 0.75, steps: 3, minEdge: 0.6, positions: 3))
+            }
+            DevLog.shared.log("gaic", "aufgewärmt in \(Int((CACurrentMediaTime() - t0) * 1000)) ms")
+        }
     }
 
     /// Passende Eingangsgröße zum Seitenverhältnis des Bildes

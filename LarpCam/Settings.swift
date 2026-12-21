@@ -5,19 +5,19 @@ enum AIMode: String, CaseIterable, Identifiable {
     var id: String { rawValue }
     var title: String {
         switch self {
-        case .ensemble: return "Alle drei Modelle"
-        case .apple: return "Nur Apple"
-        case .nima: return "Nur NIMA"
+        case .ensemble: return "Gründlich"
+        case .apple: return "Sparsam"
+        case .nima: return "Bildwirkung"
         }
     }
     var detail: String {
         switch self {
         case .ensemble:
-            return "Apples Ästhetik-Modell, NIMA Ästhetik und NIMA Technik bewerten gemeinsam. Am genauesten, braucht etwas mehr Akku"
+            return "Den Ausschnitt wählt immer GAIC. Für die Bildwertung rechnen Apples Modell und NIMA zusammen. Am genauesten, etwas mehr Akku"
         case .apple:
-            return "Apples eigenes Modell aus iOS. Bewertet Gesamteindruck und erkennt Gebrauchsfotos wie Dokumente. Am sparsamsten"
+            return "Den Ausschnitt wählt GAIC, die Bildwertung nur Apples Modell aus iOS. Erkennt Gebrauchsfotos wie Dokumente. Am sparsamsten"
         case .nima:
-            return "NIMA wurde mit über 250.000 von Menschen bewerteten Fotos trainiert. Es achtet auf Bildwirkung, Schärfe und Rauschen"
+            return "Den Ausschnitt wählt GAIC, die Bildwertung NIMA (250.000 von Menschen bewertete Fotos): Bildwirkung, Schärfe, Rauschen"
         }
     }
 }
