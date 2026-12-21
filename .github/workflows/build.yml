@@ -91,7 +91,9 @@ jobs:
           zip -qry LarpCam.ipa Payload
 
       - uses: actions/upload-artifact@v5
+        continue-on-error: true
         with:
+          retention-days: 3
           name: LarpCam-ipa
           path: LarpCam.ipa
 
