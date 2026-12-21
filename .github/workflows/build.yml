@@ -12,15 +12,15 @@ on:
 permissions:
   contents: write
 
-# Neuer Push bricht den alten Build ab, spart Minuten
-concurrency:
-  group: build-${{ github.ref }}
-  cancel-in-progress: true
 
 jobs:
   build:
     runs-on: macos-15
     timeout-minutes: 60
+    # Neuer Build bricht den alten ab, spart Minuten (auf Job-Ebene, damit übersprungene Läufe nichts abbrechen)
+    concurrency:
+      group: build-${{ github.ref }}
+      cancel-in-progress: true
     if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     steps:
       - uses: actions/checkout@v5
