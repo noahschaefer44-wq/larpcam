@@ -156,9 +156,14 @@ struct EditParams: Codable, Equatable {
     }
 
     var colorKey: String {
-        let parts: [Double] = [temperature, tint, vibrance, gradeShadowHue, gradeShadowAmount, gradeMidHue, gradeMidAmount,
+        let skin: Double = skinProtect ?? 0
+        var parts: [Double] = [temperature, tint, vibrance, gradeShadowHue, gradeShadowAmount, gradeMidHue, gradeMidAmount,
                                gradeHighHue, gradeHighAmount, calRedHue, calRedSat, calGreenHue, calGreenSat,
-                               calBlueHue, calBlueSat, lookAmount, skinProtect ?? 0] + hue + saturation + luminance + curve
+                               calBlueHue, calBlueSat, lookAmount, skin]
+        parts += hue
+        parts += saturation
+        parts += luminance
+        parts += curve
         return look.rawValue + parts.map { String(format: "%.3f", $0) }.joined(separator: ",")
     }
 }
