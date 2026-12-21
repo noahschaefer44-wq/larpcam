@@ -3,16 +3,29 @@ name: IPA bauen
 on:
   push:
     branches: [main]
+    paths-ignore: ["README.md", "docs/**", "tools/train_gaic.py", "tools/convert_gaic.py", ".github/workflows/gaic.yml", ".github/dependabot.yml"]
+  workflow_run:
+    workflows: ["GAIC umwandeln"]
+    types: [completed]
   workflow_dispatch:
 
 permissions:
   contents: write
 
+# Neuer Push bricht den alten Build ab, spart Minuten
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
     runs-on: macos-15
+    timeout-minutes: 60
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 50
 
       - name: Neuestes Xcode wählen
         run: |
@@ -24,7 +37,19 @@ jobs:
         with:
           python-version: "3.11"
 
+      - uses: actions/cache@v4
+        id: models
+        with:
+          path: LarpCam/MLModels
+          key: models-${{ hashFiles('tools/fetch_models.py') }}
+
+      - uses: actions/cache@v4
+        with:
+          path: SourcePackages
+          key: spm-${{ hashFiles('project.yml') }}
+
       - name: KI-Modelle laden
+        if: steps.models.outputs.cache-hit != 'true'
         run: |
           pip install --quiet huggingface_hub coremltools
           python tools/fetch_models.py
@@ -33,7 +58,9 @@ jobs:
       - name: GAIC aus dem Zweig gaic-model holen
         run: |
           git fetch --depth 1 origin gaic-model && git worktree add /tmp/gaic origin/gaic-model || { echo "GAIC fehlt"; exit 0; }
-          for m in GAIC GAICHead; do xcrun coremlc compile /tmp/gaic/$m.mlpackage LarpCam/MLModels/; done
+          rm -rf LarpCam/MLModels/GAIC.mlmodelc LarpCam/MLModels/GAICHead.mlmodelc
+          for m in GAIC GAICHead; do xcrun coremlc compile /tmp/gaic/$m.mlpackage LarpCam/MLModels/ > /dev/null; done
+          [ -f /tmp/gaic/training.json ] && cat /tmp/gaic/training.json || true
           cp /tmp/gaic/gaic_ref.json LarpCamTests/Photos/gaic_ref.json
           [ -f /tmp/gaic/dev_targets.json ] && cp /tmp/gaic/dev_targets.json LarpCam/MLModels/ || true
           ls LarpCam/MLModels
@@ -55,8 +82,10 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
+            -clonedSourcePackagesDirPath SourcePackages \
             -skipPackagePluginValidation \
-            build
+            build | grep -E "error:|warning: unre|BUILD" || true
+          test -d build/Build/Products/Release-iphoneos/LarpCam.app
 
       - name: Bildbearbeitung im Simulator prüfen
         continue-on-error: true
@@ -68,6 +97,7 @@ jobs:
             -scheme LarpCam \
             -destination "id=$UDID" \
             -derivedDataPath build-test \
+            -clonedSourcePackagesDirPath SourcePackages \
             -skipPackagePluginValidation \
             CODE_SIGNING_ALLOWED=NO 2>&1 | grep -E "Test Case|error:|XCTAssert|DEV |SELF |GAIC |EDITOR|LOOK|LUT |LAMA|ESRGAN|DEPTH|MASKS|STACK|FUSE|PLANET|PROBE|VIDEO|    in:|    out:|Executed" || true
 
@@ -90,16 +120,26 @@ jobs:
           cp -R build/Build/Products/Release-iphoneos/LarpCam.app Payload/
           zip -qry LarpCam.ipa Payload
 
-      - uses: actions/upload-artifact@v5
-        continue-on-error: true
-        with:
-          retention-days: 3
-          name: LarpCam-ipa
-          path: LarpCam.ipa
-
       - name: Als Release veröffentlichen
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           TAG="build-${{ github.run_number }}"
-          gh release create "$TAG" LarpCam.ipa --repo "${{ github.repository }}" --title "LarpCam Build ${{ github.run_number }}" --notes "Unsignierte IPA. Mit AltStore, Sideloadly oder TrollStore installieren." --latest
+          PREV=$(gh release list --repo "${{ github.repository }}" --limit 1 --json tagName -q '.[0].tagName' || true)
+          {
+            echo "Unsignierte IPA. Mit AltStore, Sideloadly oder TrollStore installieren."
+            echo
+            echo "### Änderungen"
+            [ -n "$PREV" ] && git fetch -q origin "refs/tags/$PREV:refs/tags/$PREV" 2>/dev/null || true
+            if [ -n "$PREV" ] && git log -1 "$PREV" >/dev/null 2>&1 && git merge-base --is-ancestor "$PREV" HEAD 2>/dev/null; then
+              git log --pretty='- %s' "$PREV..HEAD" | grep -v -E "^- (Neu bauen|Kompilierfehler)" | head -30 || true
+            else
+              git log --pretty='- %s' -10
+            fi
+            [ -f /tmp/gaic/training.json ] && { echo; echo "### GAIC-Training"; echo '```json'; cat /tmp/gaic/training.json; echo '```'; } || true
+          } > notes.md
+          gh release create "$TAG" LarpCam.ipa --repo "${{ github.repository }}" --title "LarpCam Build ${{ github.run_number }}" --notes-file notes.md --latest
+          # nur die letzten 8 Builds behalten
+          gh release list --repo "${{ github.repository }}" --limit 100 --json tagName -q '.[8:][].tagName' | while read t; do
+            gh release delete "$t" --repo "${{ github.repository }}" --yes --cleanup-tag || true
+          done

@@ -30,6 +30,8 @@ final class CameraModel: NSObject, ObservableObject {
     @Published var plan: Plan?
     @Published var userFrame: CGRect?
     @Published var personBox: CGRect?
+    /// Augen der Personen offen (für das automatische Auslösen)
+    @Published var eyesOpen = true
     @Published var pose: Pose? = PoseLibrary.all.first
     @Published var poseResult: PoseMatcher.Result?
     @Published var advice = ExposureAdvice()
@@ -667,7 +669,9 @@ final class CameraModel: NSObject, ObservableObject {
         // Automatisch auslösen, wenn alles eine Weile passt
         let steady = steadySince.map { Date().timeIntervalSince($0) > 0.4 } ?? false
         let earned = mode == .pose || earnedMain
-        if settings.autoCapture && aligned && earned && steady && !mode.isVideo && !busyCapture && Date() > cooldownUntil {
+        // Bei Menschen erst auslösen, wenn die Augen offen sind (höchstens 2 s warten)
+        let eyesOK = eyesOpen || personBox == nil || (reachedSince.map { Date().timeIntervalSince($0) > 2 } ?? false)
+        if settings.autoCapture && aligned && earned && steady && eyesOK && !mode.isVideo && !busyCapture && Date() > cooldownUntil {
             if reachedSince == nil { reachedSince = Date() }
             let t = Date().timeIntervalSince(reachedSince!)
             autoShot = min(1, t / 1.0)
@@ -922,6 +926,11 @@ final class CameraModel: NSObject, ObservableObject {
         modeAnalyze(visImage, now: now, faceInShadow: scene?.kind == .face && adv.backlit)
         videoAnalyze(image, now: now, subject: scene.map { toFull($0.box) }, exposure: adv)
         let personBox = scene.flatMap { $0.kind == .object ? nil : $0.box }
+        // Augen prüfen, nur wenn gleich ausgelöst werden könnte
+        var eyes: Bool?
+        if personBox != nil, guideState == .reached || currentPose != nil, settings.autoCapture {
+            eyes = CameraModel.eyesOpen(Composer.downscaled(visImage, maxSide: 640))
+        }
         let ar = visAspect
         let poseRes = currentPose.flatMap { p in scene.flatMap { PoseMatcher.match(p, live: $0.named, aspect: ar) } }
         // Zielpose auf die Person legen und weich dorthin morphen
@@ -958,6 +967,7 @@ final class CameraModel: NSObject, ObservableObject {
                 if let f = currentFrame { self.userFrame = f } else if state != .guiding { self.userFrame = nil }
             }
             self.personBox = personBox
+            if let eyes { self.eyesOpen = eyes } else if personBox == nil { self.eyesOpen = true }
             if self.mode == .pose {
                 self.poseResult = poseRes
                 self.ghost = ghostOut
@@ -1143,6 +1153,21 @@ final class CameraModel: NSObject, ObservableObject {
             d.unlockForConfiguration()
             DispatchQueue.main.async { self.zoom = target / self.baseZoom }
         }
+    }
+
+    /// Augen offen? Verhältnis Höhe zu Breite der Augenpunkte, je Gesicht; ein geschlossenes Auge reicht für „nein“
+    static func eyesOpen(_ image: CIImage) -> Bool {
+        let req = VNDetectFaceLandmarksRequest()
+        try? VNImageRequestHandler(ciImage: image, options: [:]).perform([req])
+        for f in req.results ?? [] {
+            for eye in [f.landmarks?.leftEye, f.landmarks?.rightEye].compactMap({ $0 }) where eye.pointCount >= 6 {
+                let p = eye.normalizedPoints
+                let xs = p.map(\.x), ys = p.map(\.y)
+                let w = (xs.max() ?? 0) - (xs.min() ?? 0), h = (ys.max() ?? 0) - (ys.min() ?? 0)
+                if w > 0, h / w < 0.14 { return false }
+            }
+        }
+        return true
     }
 
     private func startTracker(_ full: CGRect) {

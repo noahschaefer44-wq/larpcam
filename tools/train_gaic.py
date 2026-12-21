@@ -24,6 +24,8 @@ sys.path.insert(0, os.path.dirname(__file__))
 import gaic_ops
 
 GAICD_ID = "1KhmyjoimsQVXqPnLjKZiU4iXNKNyyxqW"
+FCDB_REPO = "https://github.com/yiling-chen/flickr-cropping-dataset.git"
+FCDB_IMAGES = "11R4przja3GE3j36wrtMSovvHMuw-oeOn"   # Kopie der Autoren, weil viele Flickr-Bilder offline sind
 UNSPLASH = "https://unsplash.com/data/lite/latest"
 random.seed(7); np.random.seed(7); torch.manual_seed(7)
 
@@ -174,6 +176,119 @@ def dev_targets(stats):
     return t
 
 
+# ---------- FCDB (Chen et al., WACV 2017, MIT) ----------
+def fcdb():
+    """Annotationen aus dem Repo der Autoren, Bilder aus deren Drive-Kopie, sonst direkt von Flickr"""
+    if not os.path.exists("fcdb"):
+        subprocess.check_call(["git", "clone", "-q", "--depth", "1", FCDB_REPO, "fcdb"])
+    imgdir = "fcdb/images"
+    if not os.path.exists(imgdir):
+        os.makedirs(imgdir, exist_ok=True)
+        try:
+            subprocess.check_call(["gdown", FCDB_IMAGES, "-O", "fcdb/images.zip"])
+            zipfile.ZipFile("fcdb/images.zip").extractall(imgdir)
+            os.remove("fcdb/images.zip")
+        except Exception as e:
+            print("FCDB-Bilder von Drive nicht ladbar:", e)
+    files = {os.path.basename(f): f for f in glob.glob(imgdir + "/**/*.jpg", recursive=True)}
+    print(f"FCDB: {len(files)} Bilder lokal")
+
+    def image(url):
+        b = os.path.basename(url)
+        if b in files:
+            try: return Image.open(files[b]).convert("RGB")
+            except Exception: return None
+        try:
+            with urllib.request.urlopen(url, timeout=15) as r:
+                return Image.open(io.BytesIO(r.read())).convert("RGB")
+        except Exception:
+            return None
+    return image
+
+
+def iou(a, b):
+    ix = max(0, min(a[2], b[2]) - max(a[0], b[0])); iy = max(0, min(a[3], b[3]) - max(a[1], b[1]))
+    i = ix * iy
+    return i / max(1e-6, (a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - i)
+
+
+def anchors12(w, h, bins=12):
+    out = []
+    sh, sw = h / bins, w / bins
+    for x1 in range(0, bins // 3):
+        for y1 in range(0, bins // 3):
+            for x2 in range(bins // 3 * 2, bins):
+                for y2 in range(bins // 3 * 2, bins):
+                    area = (x2 - x1) * (y2 - y1) / float(bins * bins)
+                    ar = (y2 - y1) * sh / ((x2 - x1) * sw)
+                    if area > 0.4999 and 0.5 < ar < 2.0:
+                        out.append([sw * (0.5 + x1), sh * (0.5 + y1), sw * (0.5 + x2), sh * (0.5 + y2)])
+    return out
+
+
+def fcdb_sets(bb, image):
+    """Test: Bild + bester Ausschnitt der Annotatoren. Training: Paare (besser, schlechter)."""
+    test, pairs = [], []
+    ann = json.load(open("fcdb/cropping_testing_set.json"))
+    with ThreadPoolExecutor(16) as ex:
+        ims = list(ex.map(lambda a: image(a["url"]), ann))
+    for a, im in zip(ann, ims):
+        if im is None: continue
+        r, kx, ky = resize_for(im)
+        x, y, w, h = a["crop"]
+        gt = [x * kx, y * ky, (x + w) * kx, (y + h) * ky]
+        f = feat_map(bb, r)
+        boxes = anchors12(*r.size)
+        X = np.stack([gaic_ops.features(f, b) for b in boxes]).astype(np.float16)
+        test.append((X, boxes, gt, r.size))
+    print(f"FCDB Test: {len(test)} von {len(ann)} Bildern")
+
+    # Trainingspaare 1: bester Ausschnitt der Annotatoren gegen Rasterausschnitte, die wenig damit gemein haben
+    train = json.load(open("fcdb/cropping_training_set.json"))
+    with ThreadPoolExecutor(16) as ex:
+        ims = list(ex.map(lambda a: image(a["url"]), train))
+    for a, im in zip(train, ims):
+        if im is None: continue
+        r, kx, ky = resize_for(im)
+        x, y, w, h = a["crop"]
+        gt = [x * kx, y * ky, (x + w) * kx, (y + h) * ky]
+        f = feat_map(bb, r)
+        others = [b for b in anchors12(*r.size) if iou(b, gt) < 0.5]
+        random.shuffle(others)
+        boxes = [gt] + others[:12]
+        pairs.append(np.stack([gaic_ops.features(f, b) for b in boxes]).astype(np.float16))
+    n1 = len(pairs)
+    # Trainingspaare 2: Rangurteile (je 5 Stimmen), nur klare Mehrheiten ab 4:1
+    rank = json.load(open("fcdb/ranking_annotation.json"))
+    random.shuffle(rank)
+    rank = rank[: int(os.environ.get("FCDB_RANK", "1200"))]
+    with ThreadPoolExecutor(16) as ex:
+        ims = list(ex.map(lambda a: image(a["url"]), rank))
+    for a, im in zip(rank, ims):
+        if im is None: continue
+        r, kx, ky = resize_for(im)
+        f = feat_map(bb, r)
+        for c in a["crops"]:
+            v0, v1 = c["vote_for_0"], c["vote_for_1"]
+            if abs(v0 - v1) < 3: continue
+            good, bad = (c["crop_0"], c["crop_1"]) if v0 > v1 else (c["crop_1"], c["crop_0"])
+            gb = [[b[0] * kx, b[1] * ky, (b[0] + b[2]) * kx, (b[1] + b[3]) * ky] for b in (good, bad)]
+            pairs.append(np.stack([gaic_ops.features(f, b) for b in gb]).astype(np.float16))
+    print(f"FCDB Training: {n1} beste Ausschnitte, {len(pairs) - n1} Rangpaare")
+    return test, pairs
+
+
+def eval_fcdb(head, test):
+    ious, bdes = [], []
+    with torch.no_grad():
+        for X, boxes, gt, (w, h) in test:
+            p = head(torch.from_numpy(X.astype(np.float32))).numpy()
+            b = boxes[int(np.argmax(p))]
+            ious.append(iou(b, gt))
+            bdes.append((abs(b[0] - gt[0]) / w + abs(b[2] - gt[2]) / w + abs(b[1] - gt[1]) / h + abs(b[3] - gt[3]) / h) / 4)
+    return dict(iou=round(float(np.mean(ious)), 4), bde=round(float(np.mean(bdes)), 4), n=len(test))
+
+
 # ---------- Bewertung ----------
 def spearman(a, b):
     ra, rb = np.argsort(np.argsort(a)), np.argsort(np.argsort(b))
@@ -200,17 +315,21 @@ def eval_pro(head, data):
     return dict(fullBeatsCrop=round(float(np.mean(wins)), 4), meanRankOfFull=round(float(np.mean(ranks)), 2))
 
 
-def train(head, gtrain, pro, teacher=None, epochs=8, lam=0.3, margin=0.15, distill=1.0):
+def train(head, gtrain, pro, teacher=None, epochs=8, lam=0.3, margin=0.15, distill=1.0, fpairs=None, mu=0.5):
     """GAICD-Verlust (falls vorhanden) + Rangverlust auf Profi-Fotos + Lehrer-Abgleich, der die
     Reihenfolge der Ausschnitte untereinander beim Original hält"""
     opt = torch.optim.Adam(head.parameters(), lr=2e-5, weight_decay=1e-4)
     l1 = nn.SmoothL1Loss()
     for ep in range(epochs):
-        order = list(range(max(len(gtrain), len(pro))))
+        fpairs = fpairs or []
+        order = list(range(max(len(gtrain), len(pro), len(fpairs))))
         random.shuffle(order)
         tot = 0.0
         for i in order:
             loss = 0.0
+            if fpairs:
+                Q = head(torch.from_numpy(fpairs[i % len(fpairs)].astype(np.float32)))
+                loss = loss + mu * torch.relu(margin - (Q[0] - Q[1:])).mean()
             if gtrain:
                 X, s = gtrain[i % len(gtrain)]
                 loss = loss + l1(head(torch.from_numpy(X.astype(np.float32))), torch.from_numpy(s))
@@ -249,23 +368,35 @@ def run(g, bb, Head, out):
     random.shuffle(pro)
     held = pro[: len(pro) // 6]
     ptrain = pro[len(pro) // 6:]
+    ftest, fpairs = [], []
+    try:
+        ftest, fpairs = fcdb_sets(bb, fcdb())
+    except Exception as e:
+        print("FCDB nicht nutzbar:", e)
+    random.shuffle(fpairs)
     root = gaicd_root()
     gtrain = gaicd_split(root, "train", bb) if root else []
     gtest = gaicd_split(root, "test", bb) if root else []
     base = Head(g).eval()
     for prm in base.parameters(): prm.requires_grad_(False)
-    report["original"] = {"gaicd": eval_gaicd(base, gtest) if gtest else None, "pro": eval_pro(base, held)}
+    report["original"] = {"gaicd": eval_gaicd(base, gtest) if gtest else None, "pro": eval_pro(base, held),
+                          "fcdb": eval_fcdb(base, ftest) if ftest else None}
     print("Original:", report["original"])
     tuned = copy.deepcopy(base).train()
     for prm in tuned.parameters(): prm.requires_grad_(True)
-    train(tuned, gtrain, ptrain, teacher=base)
+    train(tuned, gtrain, ptrain, teacher=base, fpairs=fpairs)
     tuned.eval()
     report["tuned"] = {"gaicd": eval_gaicd(tuned, gtest) if gtest else None, "pro": eval_pro(tuned, held),
+                       "fcdb": eval_fcdb(tuned, ftest) if ftest else None,
                        "agreementWithOriginal": agreement(tuned, base, held)}
     print("Nachtrainiert:", report["tuned"])
     o, t = report["original"], report["tuned"]
     better = t["pro"]["fullBeatsCrop"] >= o["pro"]["fullBeatsCrop"] + 0.05 and t["pro"]["fullBeatsCrop"] <= 0.92
-    if gtest:
+    if ftest and len(ftest) >= 100:
+        # Maßstab: bester Ausschnitt der FCDB-Annotatoren auf zurückgehaltenen Testbildern
+        ok = (t["fcdb"]["iou"] >= o["fcdb"]["iou"] + 0.005 and t["agreementWithOriginal"] >= 0.8
+              and t["pro"]["fullBeatsCrop"] >= o["pro"]["fullBeatsCrop"] - 0.02)
+    elif gtest:
         ok = better and t["gaicd"]["srcc"] >= o["gaicd"]["srcc"] - 0.01 and t["gaicd"]["acc1_5"] >= o["gaicd"]["acc1_5"] - 0.02
     else:
         # ohne GAICD-Testsatz: Reihenfolge der Ausschnitte muss beim Original bleiben

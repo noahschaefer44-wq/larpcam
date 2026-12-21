@@ -1,57 +1,34 @@
 # LarpCam
 
-iOS-Kamera-App: Sie erkennt, wo das Bild am schönsten wird, und führt dich mit Rahmen, Pfeil und Anweisungen dorthin. Danach stellt sie Zoom, Objektiv, Fokus, Belichtung und Blitz selbst ein. Voraussetzung ist iOS 18.
+Private Experiment: eine iOS-Kamera, die den Bildausschnitt findet, dich hinführt, auslöst und das Foto wie im Labor entwickelt. Inspiriert von der App Framed. Alle Texte, Looks, Posen und Grafiken sind eigene Umsetzungen.
 
-## Aufbau
+**Download:** [neuester Build](https://github.com/noahschaefer44-wq/larpcam/releases/latest) als unsignierte IPA, zu installieren mit AltStore, Sideloadly oder TrollStore.
 
-| Baustein | Datei | Umsetzung |
-|---|---|---|
-| Kamera-Pipeline und Hardware | `CameraModel.swift` | AVFoundation mit Live-Pixelbuffer (YUV 4:2:0). Manuell einstellbar: ISO, Belichtungszeit, EV und Fokus. Objektivwechsel 0,5×, 1×, 2× und Tele über die virtuelle Mehrfachkamera |
-| KI-Inferenz im Hintergrund | `CameraModel.swift` | Eigene Analyse-Queue, höchstens 15 Bilder pro Sekunde. Der Sucher läuft mit 60 Bildern pro Sekunde. Bei Wärme drosselt die App automatisch (`thermalState`) |
-| Motiv und Saliency | `SceneAnalyzer.swift` | Vision auf der Neural Engine: Gesichter mit Blickrichtung, Personen, Körperpose (17 Gelenke), Saliency-Heatmap 68 × 68 und Bildsymmetrie |
-| Ästhetik und Zuschnitt | `CropEngine.swift`, `Aesthetics.swift` | 140 Ausschnitte auf einem GAIC-Ankerraster (12 × 12), bewertet nach Drittelregel, Goldenem Schnitt, Symmetrie, Negativraum in Blickrichtung, Kopfraum, Gelenk-Anschnitten und Saliency-Anteil. Die besten 14 bewertet das Ästhetik-Modell |
-| Zoom- und Bewegungsanweisung | `CameraScreen.swift` | Größe des Zielrahmens ergibt den Zoom, der Abstand der Mittelpunkte ergibt die Richtung |
-| Sensorfusion | `CameraModel.swift` | CoreMotion-Gravitation für Roll (Wasserwaage) und Pitch. Stürzende Linien werden live gemeldet und im Foto per Perspektivkorrektur ausgeglichen (`Editor.swift`) |
-| Licht und Belichtung | `ExposureMeter.swift` | Histogramm direkt auf der Y-Ebene: ausgebrannte Lichter, abgesoffene Schatten, Gegenlicht (Motiv gegen Umgebung). Daraus folgen eine EV-Empfehlung in Drittelstufen und eine Blitz-Empfehlung |
-| Tracking und Glättung | `CameraModel.swift`, `Smoothing.swift` | `VNTrackObjectRequest` verfolgt das Motiv zwischen den Erkennungen. Ein Kalman-Filter mit konstanter Geschwindigkeit glättet Rahmen und Motivpunkt |
-| GPU-Sucher und Looks | `Viewfinder.swift`, `Shaders.metal`, `Looks.swift` | MTKView: Das Kamerabild läuft mit einer 3D-LUT (25³) durch Core Image auf Metal. Rahmen, Raster, Pfeil und Wasserwaage zeichnet ein eigener Fragment-Shader |
+## Wie es arbeitet
 
-## Funktionen wie Framed
+1. **Scan** auf Knopfdruck: sechs Bilder in gut einer Sekunde. Apples Vision findet die Motive (Personen, Gesichter, Vordergrund-Masken), das Tiefenmodell sagt, was vorne liegt.
+2. **GAIC** bewertet rund 500 Ausschnitte im gewählten Format, gemittelt über drei Bilder. Regeln verhindern angeschnittene Gesichter und Motive am Rand, ein Horizont soll nicht mittig liegen.
+3. **Apple Intelligence** (auf dem Gerät) wählt das Hauptmotiv, schreibt den Hinweis und schlägt eine Stimmung vor. Bei Uneinigkeit entscheiden die Regeln.
+4. **Führung:** gelber Rahmen, am Motiv verankert, mit Bewegungssensor. Mittig gehalten zoomt die Kamera, vibriert und löst aus, bei Menschen erst mit offenen Augen.
+5. **Entwickler:** Belichtung, Weißabgleich und Tonwerte, dann Farbe oder Schwarzweiß nach der Farbigkeit (Hasler und Süsstrunk), dann ein ruhiger Look. Hauttöne werden geschützt, dunkle Bilder vor dem Korn entrauscht.
+6. **Lernen:** Jede Korrektur am Zuschnitt verschiebt einen kleinen, begrenzten Bonus zur GAIC-Wertung (paarweises Lernen auf dem Gerät).
 
-- **Drei Modi:** Auto (KI findet den Ausschnitt), Rahmen (eigenen Ausschnitt ziehen, die App führt dich hin) und Pose (224 Posen mit Live-Abgleich der Gliedmaßen)
-- **Rahmen anpassen:** Den Vorschlag verschieben oder per Zwei-Finger-Geste skalieren. Er wird danach verfolgt, „Lösen“ gibt ihn wieder frei
-- **Sweet-Spot-Lock mit Hysterese:** Bei 85 % rastet der Rahmen ein und wird gelb, der Auslöser leuchtet auf, die Haptik meldet sich. Gelöst wird erst unter 78 %
-- **Eine Anweisung zur Zeit**, Rangfolge: Horizont, Neigung, Objektiv oder Zoom, Position, Pose, Belichtung. Zum nächsten echten Objektiv lautet sie „Auf 2× wechseln“. EV-Empfehlungen und Objektive übernimmst du per Antippen
-- **Aufnahme:** ProRAW auf Pro-Modellen, HEIC, Formate 3:4, 4:5, 1:1 und 9:16, Selfie-Kamera, Blitz, Tippen zum Fokussieren
-- **Editor:** Looks auf dem echten Foto mit einstellbarer Stärke. Licht: Belichtung, Kontrast, Lichter, Schatten, Weiß, Schwarz, Fade, Temperatur, Tönung. Farbe: HSL-Mischer in 8 Farben, Color Grading, Gradationskurve, Kalibrierung, Dynamik. Effekte: Korn, Halation, Glow, Lichteinfall, Kratzer, Staub, Bewegung, Vignette. Rahmen: Ohne, Weiß, Papier, Schwarz, Negativ, Daten (Kamera, Brennweite, Blende, Zeit, ISO). Dazu ein Datumsstempel
-- **Bibliothek:** Original plus Bearbeitung, jederzeit vom Original (auch RAW) neu bearbeitbar. Sichern in Fotos und Teilen, zum Beispiel zu Instagram
+## Training
 
-## KI-Ensemble
+`tools/train_gaic.py` stimmt den Bewertungskopf von GAIC nach. Der Bildleser bleibt unverändert. Ausgeliefert wird der neue Kopf nur, wenn er auf zurückgehaltenen Testbildern messbar besser ist. Das Ergebnis steht in den Release-Notizen jedes Builds.
 
-Die Bildwertung kommt aus drei Modellen auf der Neural Engine:
-- Apples Ästhetik-Modell (`CalculateImageAestheticsScoresRequest`), Gewicht 45 %
-- **NIMA Ästhetik**, Gewicht 40 %
-- **NIMA Technik**, Gewicht 15 %. Es bewertet Schärfe, Rauschen und Belichtungsfehler.
+| Quelle | Wofür | Lizenz |
+| --- | --- | --- |
+| [GAIC](https://github.com/HuiZeng/Grid-Anchor-based-Image-Cropping-Pytorch), Zeng, Li, Cao, Zhang, TPAMI 2020; Gewichte aus [GAIC-Pytorch](https://github.com/bo-zhang-cs/GAIC-Pytorch) | Netz und Ausgangsgewichte | MIT |
+| [FCDB](https://github.com/yiling-chen/flickr-cropping-dataset), Chen et al., WACV 2017 | Rangurteile und beste Ausschnitte von Annotatoren (Training), Testsatz (Bewertung mit IoU und Randabweichung) | MIT, Bilder nur für Forschung |
+| [Unsplash Lite](https://unsplash.com/data) | 2.500 beliebte Profi-Fotos: Rangverlust „Profi-Rahmen schlägt Ausschnitt“ (nach Chen et al. 2017, *Learning to Compose with Professional Photographs on the Web*); Helligkeitsziele für den Entwickler | Unsplash Dataset License |
+| Hasler und Süsstrunk, *Measuring colourfulness in natural images*, 2003 | Farbigkeit für Farbe oder Schwarzweiß | Verfahren |
 
-Beide NIMA-Modelle stammen von [idealo/image-quality-assessment](https://github.com/idealo/image-quality-assessment) (MobileNet, Apache 2.0). Sie wurden mit `tools/nima_convert.py` aus den Keras-Gewichten nach PyTorch und weiter nach Core ML (FP16) umgewandelt. Geprüft gegen die Referenzwerte des Originals, zum Beispiel 6,47 statt 6,52 und 5,66 statt 5,58.
+Weitere Modelle und Schriften (LaMa, Real-ESRGAN, Depth Anything V2, NIMA, Stable Diffusion, Instrument Serif, EB Garamond, Playfair Display, Courier Prime) stehen in der App unter Einstellungen → Lizenzen und Quellen.
 
-Schwache Szenen: Liegt die Wertung zweimal hintereinander unter 4 von 10 und ist kein Mensch im Bild, blendet die App Rahmen und Pfeil aus und schlägt einen anderen Blickwinkel vor.
+## Bauen
 
-## Film-LUTs
+GitHub Actions baut bei jedem Push auf `main`:
 
-Mitgeliefert sind 347 Film-Simulationen aus [cyangraphics/clut](https://github.com/cyangraphics/clut) von Pat David, Marc Roovers und Juan Melara, unter CC BY-SA 4.0. `tools/hald2lut.py` rechnet die HaldCLUTs auf 33³ um. Eigene LUTs importierst du als 3D-`.cube` oder als HaldCLUT-PNG.
-
-## IPA bauen ohne Mac
-
-1. Lege auf GitHub ein neues Repository an und lade den Inhalt dieses Ordners hoch, auch den Ordner `.github`.
-2. Öffne den Reiter **Actions**. Der Ablauf „IPA bauen“ startet von selbst und dauert etwa 5 Minuten.
-3. Lade unter dem fertigen Lauf bei **Artifacts** die Datei `LarpCam-ipa` herunter.
-4. Installiere `LarpCam.ipa` mit AltStore, Sideloadly oder TrollStore.
-
-## Mit Mac
-
-```
-brew install xcodegen
-xcodegen generate
-open LarpCam.xcodeproj
-```
+- `GAIC umwandeln` lädt Gewichte und Daten, trainiert, wandelt in Core ML und legt das Ergebnis in den Zweig `gaic-model`. Danach startet der App-Build automatisch.
+- `IPA bauen` holt die Modelle (zwischengespeichert), baut ohne Signatur, prüft Bildverarbeitung und GAIC im Simulator gegen die Python-Referenz und veröffentlicht ein Release. Die letzten 8 Releases bleiben erhalten.

@@ -9,6 +9,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: gaic
+  cancel-in-progress: true
+
 jobs:
   convert:
     runs-on: ubuntu-latest
@@ -23,8 +27,9 @@ jobs:
           path: |
             gaic-weights
             gaicd
+            fcdb
             unsplash/lite.zip
-          key: gaic-data-v3
+          key: gaic-data-v4
       - name: Abhängigkeiten
         run: |
           pip install --quiet torch==2.7.0 torchvision==0.22.0 --index-url https://download.pytorch.org/whl/cpu

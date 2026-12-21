@@ -344,9 +344,13 @@ enum DevExport {
             var scans: [DevLog.ScanRecord]
             var develops: [DevLog.DevelopRecord]
             var choices: [DevLog.Choice]
+            var cropTaste: [String: Double]
+            var cropTasteExamples: Int
         }
         let report = Report(device: DevInfo.summary(), settings: settings, selfTest: selfTest,
-                            scans: snap.scans, develops: snap.develops, choices: DevLog.shared.choices())
+                            scans: snap.scans, develops: snap.develops, choices: DevLog.shared.choices(),
+                            cropTaste: Dictionary(uniqueKeysWithValues: zip(CropTaste.names, CropTaste.weights)),
+                            cropTasteExamples: CropTaste.examples)
         try? enc.encode(report).write(to: dir.appendingPathComponent("bericht.json"))
         let log = snap.events.map { String(format: "%8.2f  %-8@ %@", $0.t, $0.cat as NSString, $0.msg as NSString) }.joined(separator: "\n")
         try? log.write(to: dir.appendingPathComponent("protokoll.txt"), atomically: true, encoding: .utf8)

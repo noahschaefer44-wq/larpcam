@@ -36,11 +36,29 @@ final class GAIC {
         guard let bu = url("GAIC"), let hu = url("GAICHead") else { return nil }
         let c = MLModelConfiguration()
         c.computeUnits = .all
-        let ch = MLModelConfiguration()
-        ch.computeUnits = .cpuAndGPU
-        guard let b = try? MLModel(contentsOf: bu, configuration: c), let h = try? MLModel(contentsOf: hu, configuration: ch) else { return nil }
+        guard let b = try? MLModel(contentsOf: bu, configuration: c) else { return nil }
+        // Kopf: Neural Engine oder Grafikchip, je nachdem was auf diesem iPhone schneller ist
+        var best: (MLModel, Double)?
+        for units in [MLComputeUnits.all, .cpuAndGPU] {
+            let ch = MLModelConfiguration()
+            ch.computeUnits = units
+            guard let h = try? MLModel(contentsOf: hu, configuration: ch) else { continue }
+            let t = GAIC.benchmark(h)
+            DevLog.shared.log("gaic", "Kopf \(units == .all ? "Neural Engine" : "Grafikchip"): \(Int(t * 1000)) ms für 400 Ausschnitte")
+            if best == nil || t < best!.1 { best = (h, t) }
+        }
+        guard let h = best?.0 else { return nil }
         backbone = b; head = h
         return (b, h)
+    }
+
+    private static func benchmark(_ h: MLModel) -> Double {
+        guard let arr = try? MLMultiArray(shape: [400, NSNumber(value: 2 * reddim), NSNumber(value: align), NSNumber(value: align)], dataType: .float32),
+              let input = try? MLDictionaryFeatureProvider(dictionary: ["rois": MLFeatureValue(multiArray: arr)]) else { return .infinity }
+        _ = try? h.prediction(from: input)        // erster Lauf lädt
+        let t0 = CACurrentMediaTime()
+        _ = try? h.prediction(from: input)
+        return CACurrentMediaTime() - t0
     }
 
     func warmUp() {
@@ -138,11 +156,14 @@ final class GAIC {
                                                   NSNumber(value: GAIC.align), NSNumber(value: GAIC.align)], dataType: .float32) else { return nil }
         let p = arr.dataPointer.assumingMemoryBound(to: Float.self)
         let W = Float(F.inW), H = Float(F.inH)
-        for (i, r) in crops.enumerated() {
+        // auf alle Kerne verteilt
+        let base = UnsafeMutablePointer<Float>(p)
+        DispatchQueue.concurrentPerform(iterations: crops.count) { i in
+            let r = crops[i]
             // Wie im Original ganzzahlige Pixelkoordinaten, x2/y2 inklusive
             let box: [Float] = [(Float(r.minX) * W).rounded(), (Float(r.minY) * H).rounded(),
                                 (Float(r.maxX) * W).rounded(), (Float(r.maxY) * H).rounded()]
-            GAIC.roiFeatures(F, box: box, into: p + i * per)
+            GAIC.roiFeatures(F, box: box, into: base + i * per)
         }
         guard let out = try? h.prediction(from: MLDictionaryFeatureProvider(dictionary: ["rois": MLFeatureValue(multiArray: arr)])),
               let s = out.featureValue(for: "scores")?.multiArrayValue else { return nil }
