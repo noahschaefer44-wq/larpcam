@@ -944,7 +944,14 @@ final class CameraModel: NSObject, ObservableObject {
         DispatchQueue.main.async {
             self.earnedMain = earnedNow
             if self.guide != .scanning || state == .weak || state == .guiding || state == .reached {
-                if state != self.guide { self.guide = state }
+                if state != self.guide {
+                    // Ziel erreicht: kurz vibrieren, Fokus und Belichtung aufs Motiv in der Mitte
+                    if state == .reached && self.guide == .guiding && earnedNow {
+                        UINotificationFeedbackGenerator().notificationOccurred(.success)
+                        self.focusTap(at: CGPoint(x: 0.5, y: 0.5))
+                    }
+                    self.guide = state
+                }
             }
             self.plan = smoothed
             if self.userFrame != nil {
@@ -1114,11 +1121,6 @@ final class CameraModel: NSObject, ObservableObject {
             self.aiLook = lookCopy
             self.scanFrame = frameCopy
             self.scanSubject = subjCopy
-            // Ziel erreicht: kurz vibrieren, Fokus und Belichtung aufs Motiv in der Mitte
-            if state == .reached && self.guide == .guiding && earnedNow {
-                UINotificationFeedbackGenerator().notificationOccurred(.success)
-                self.focusTap(at: CGPoint(x: 0.5, y: 0.5))
-            }
             self.guide = state
             self.weakScene = state == .weak
             self.plan = frame.map { self.guidePlan($0) } ?? (state == .reached ? self.guidePlan(Composer.full) : nil)
