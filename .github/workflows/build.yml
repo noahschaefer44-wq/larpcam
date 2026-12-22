@@ -29,7 +29,7 @@ jobs:
     timeout-minutes: 60
     # Neuer Build bricht den alten ab, spart Minuten (auf Job-Ebene, damit übersprungene Läufe nichts abbrechen)
     concurrency:
-      group: build-${{ github.ref }}
+      group: build-${{ github.ref }}-${{ inputs.only }}
       cancel-in-progress: true
     if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     steps:
