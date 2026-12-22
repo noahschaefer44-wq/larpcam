@@ -233,7 +233,8 @@ final class VoiceTrigger: ObservableObject {
                 DispatchQueue.main.async {
                     guard self.listening else { return }
                     self.halt()
-                    self.begin()
+                    // kurze Pause: bei einem dauerhaften Fehler sonst eine Endlosschleife auf voller Last
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { if self.listening { self.begin() } }
                 }
             }
         }

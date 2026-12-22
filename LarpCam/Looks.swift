@@ -14,13 +14,28 @@ struct LookRecipe: Identifiable {
     var grain = 0.0, halation = 0.0, vignette = 0.0
     /// Wie stark Schwarz- und Weißpunkt des Entwicklers angewendet werden
     var levels = 0.5
+    /// Stärke der Farbabbildung, siehe `scaled`
+    var strength = 1.0
     var id: String { name }
     var isMono: Bool { look == .mono || look == .silver }
+
+    /// Derselbe Look, schwächer: 0 lässt nur die Grundkorrektur übrig
+    func scaled(_ k: Double) -> LookRecipe {
+        guard k < 0.999 else { return self }
+        let k = max(0, k)
+        var r = self
+        r.strength = strength * k
+        r.curve = zip(curve, [0, 0.25, 0.5, 0.75, 1]).map { $1 + ($0 - $1) * k }
+        r.warm *= k; r.tint *= k; r.vibrance *= k; r.saturation *= k
+        r.shadowAmt *= k; r.highAmt *= k
+        r.grain *= k; r.halation *= k; r.vignette *= k
+        return r
+    }
 
     func apply(to p: inout EditParams) {
         let d = p.dev ?? DevBase()
         p.look = look
-        p.lookAmount = 1
+        p.lookAmount = strength
         p.lut = nil
         p.auto = false
         p.exposure = d.exposure

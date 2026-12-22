@@ -51,8 +51,23 @@ final class CameraModel: NSObject, ObservableObject {
     @Published private(set) var held = 0
     @Published var aligned = false
     @Published var denied = false
-    @Published var look: FilmLook = .natural
-    @Published var lut: String?
+    /// Filter im Sucher, geht so auch ins Foto und ins Video
+    @Published var grade = Grade.none { didSet { if grade != oldValue { fx.setGrade(grade) } } }
+    /// Look-Vorschläge zum letzten Scan
+    @Published var picks: [LookPick] = []
+    /// Kurzer Begleittext oben im Sucher: warum dieser Look, warum dieser Ausschnitt
+    @Published var note: String?
+    private var noteRun = 0
+    /// Aufbau des gewählten Rahmens in einem Satz
+    private var compositionNote: String?
+    /// Weitere Rahmen aus demselben Scan
+    @Published var variantCount = 0
+    @Published var variantIndex = 0
+    private var alternates: [CGRect] = []         // analysisQ
+    private var chosenBase = CGRect.zero          // analysisQ
+    /// Motiv, das vor dem Scan angetippt wurde
+    private var marked: (CGPoint, Date)?
+    private var snapshotWanted: ((CIImage) -> Void)?   // analysisQ
     /// Zustand der Führung, wie bei Framed: scannen, Rahmen festlegen, hinführen
     enum Guide: Equatable { case idle, scanning, guiding, reached, weak, lost }
     @Published var guide: Guide = .idle
@@ -109,6 +124,7 @@ final class CameraModel: NSObject, ObservableObject {
     /// nur auf analysisQ: Rahmen, die der Scan nicht noch einmal vorschlagen soll
     private var avoidFrames: [CGRect] = []
     private var autoShotNow = false
+    private var wantedSubject: CGPoint?           // analysisQ
     /// Nach der Aufnahme auf diesen Zoom zurück
     private var zoomAfterShot: CGFloat?
     /// Dreht Fotos in die Richtung, in der das iPhone gehalten wird
@@ -289,7 +305,13 @@ final class CameraModel: NSObject, ObservableObject {
 
     // MARK: Start
 
+    /// Für Bildschirmfotos im Test: ohne Kamera und Sensor
+    static var staged = false
+    static var stagedImage: CIImage?
+    func stage(held q: Int, tilted t: Bool = false) { held = q; tilted = t }
+
     func start() {
+        if CameraModel.staged { return }
         switch AVCaptureDevice.authorizationStatus(for: .video) {
         case .authorized:
             configure()
@@ -592,6 +614,79 @@ final class CameraModel: NSObject, ObservableObject {
         }
     }
 
+    /// Vor dem Scan angetipptes Motiv merken, die KI rahmt dann genau das
+    func markSubject(at p: CGPoint) {
+        guard settings.tapSubject, mode.guided, !mode.isVideo, guide != .guiding, guide != .scanning else { return }
+        marked = (p, Date())
+    }
+
+    /// Führung und Vorschläge beenden, zurück zur ganzen Szene
+    func endCompose() {
+        clearFrame()
+        scanHint = nil
+        picks = []
+        note = nil
+        variantCount = 0
+        if grade.suggested { grade = .none }
+        if let z = zoomBeforeGuide { zoomBeforeGuide = nil; selectLens(z) }
+    }
+
+    /// Text für ein paar Sekunden oben im Sucher
+    func showNote(_ text: String?, seconds: Double = 5, then next: String? = nil) {
+        noteRun += 1
+        let run = noteRun
+        note = text
+        guard text != nil else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) {
+            guard run == self.noteRun else { return }
+            if let next { self.showNote(next, seconds: seconds) } else { self.note = nil }
+        }
+    }
+
+    func choose(_ pick: LookPick) {
+        grade = pick.grade
+        if settings.haptics { UISelectionFeedbackGenerator().selectionChanged() }
+        showNote("\(pick.title): \(pick.reason)")
+    }
+
+    /// Nächster guter Rahmen aus demselben Scan, ohne neu zu suchen
+    func nextVariant() {
+        analysisQ.async { [self] in
+            guard guideState == .guiding, let cur = frameRect, chosenBase.width > 0, let next = alternates.first,
+                  frameRel.width > 0, frameRel.height > 0 else { return }
+            // Seit dem Scan hat sich das Bild bewegt: Lage relativ zum bisherigen Rahmen übertragen
+            func moved(_ r: CGRect) -> CGRect {
+                CGRect(x: cur.minX + (r.minX - chosenBase.minX) / chosenBase.width * cur.width,
+                       y: cur.minY + (r.minY - chosenBase.minY) / chosenBase.height * cur.height,
+                       width: r.width / chosenBase.width * cur.width, height: r.height / chosenBase.height * cur.height)
+            }
+            let f = moved(next)
+            let sub = CGRect(x: cur.minX - frameRel.minX / frameRel.width * cur.width, y: cur.minY - frameRel.minY / frameRel.height * cur.height,
+                             width: cur.width / frameRel.width, height: cur.height / frameRel.height)
+            frameRel = CGRect(x: (f.minX - sub.minX) / sub.width, y: (f.minY - sub.minY) / sub.height,
+                              width: f.width / sub.width, height: f.height / sub.height)
+            alternates.removeFirst()
+            alternates.append(chosenBase)
+            chosenBase = next
+            frameRect = f
+            earnedReach = false
+            filter.reset()
+            DispatchQueue.main.async {
+                self.variantIndex = (self.variantIndex + 1) % max(1, self.variantCount)
+                self.scanFrame = next
+                self.scanHint = nil
+                self.plan = self.guidePlan(f)
+                if self.settings.haptics { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
+            }
+        }
+    }
+
+    /// Aktuelles Sucherbild (aufrecht, klein) für die Vorschau der Filter
+    func snapshot(_ done: @escaping (CIImage) -> Void) {
+        if let still = CameraModel.stagedImage { done(still); return }
+        analysisQ.async { self.snapshotWanted = done }
+    }
+
     /// Szene neu scannen: die KI wählt das beste Bild und legt einen festen Rahmen darauf
     func scan() {
         guard userFrame == nil else { return }
@@ -604,6 +699,11 @@ final class CameraModel: NSObject, ObservableObject {
         let recent = recentShots.map { $0.0 }
         analysisQ.async { self.scanRequested = true; self.guideState = .scanning; self.scanStarted = CACurrentMediaTime(); self.avoidFrames = recent }
         DevLog.shared.log("scan", "gestartet")
+        let want = marked.flatMap { Date().timeIntervalSince($0.1) < 12 ? $0.0 : nil }
+        marked = nil
+        analysisQ.async { self.wantedSubject = want }
+        variantCount = 0
+        note = nil
         ScanAdvisor.prewarm()
     }
 
@@ -834,8 +934,12 @@ final class CameraModel: NSObject, ObservableObject {
         }
         var params = EditParams()
         params.aspect = aspect
-        params.apply(look)
-        params.lut = lut
+        if let name = grade.recipe, let r = LookRecipe.named(name) {
+            r.scaled(grade.amount).apply(to: &params)
+            params.pickedLook = name
+            params.pickedAmount = grade.amount
+        }
+        if let id = grade.lut { params.lut = id; params.lutAmount = grade.amount }
         if !flat, !wide, abs(pitch) >= 1.5, abs(pitch) <= 20, !front { params.keystone = pitch }
         // Scan speichern: Rahmen als Zuschnitt übernehmen, wenn er kleiner als das Bild ist
         if settings.saveScan, mode.guided, !aligned, let c = plan?.crop, c.width < 0.92 || c.height < 0.92 {
@@ -955,6 +1059,12 @@ final class CameraModel: NSObject, ObservableObject {
         lazy var small512 = Composer.fixed(visImage, maxSide: 512)
         gyroLock.lock(); let turn = heldSensor; gyroLock.unlock()
 
+        if let give = snapshotWanted {
+            snapshotWanted = nil
+            let s = Held.upright(small512, turn)
+            DispatchQueue.main.async { give(s) }
+        }
+
         // 1 Scan: einmal das beste Bild suchen und festhalten
         if scanRequested {
             // Über gut eine Sekunde sammeln, nur ruhige Bilder zählen
@@ -980,8 +1090,13 @@ final class CameraModel: NSObject, ObservableObject {
                 let near = lastLostFrame
                 lastLostFrame = nil
                 let g0 = scanGyro, st = scanTurn
+                let want = wantedSubject.map { p -> CGPoint in
+                    let r = Held.toUpright(CGRect(x: p.x, y: p.y, width: 0, height: 0), st)
+                    return CGPoint(x: r.minX, y: r.minY)
+                }
+                wantedSubject = nil
                 // Rechnen auf eigener Warteschlange: Sucher und Live-Analyse laufen weiter
-                scanQ.async { self.runScan(frames, near: near.map { Held.toUpright($0, st) }, gyroAtFrame: g0, turn: st) }
+                scanQ.async { self.runScan(frames, near: near.map { Held.toUpright($0, st) }, gyroAtFrame: g0, turn: st, want: want) }
             }
         }
 
@@ -1183,7 +1298,7 @@ final class CameraModel: NSObject, ObservableObject {
     /// Wie bei Framed: alle Motive finden, für jedes die besten Ausschnitte bilden,
     /// von der KI bewerten lassen und das beste als festen Rahmen setzen
     /// Rechnet im aufrechten Bild (`turn`: Halterichtung) und legt das Ergebnis am Ende zurück in den Sucher.
-    private func runScan(_ frames: [CIImage], near: CGRect?, gyroAtFrame: CGPoint, turn: Int) {
+    private func runScan(_ frames: [CIImage], near: CGRect?, gyroAtFrame: CGPoint, turn: Int, want: CGPoint? = nil) {
         guard let small = frames.last else { return }
         let tScan = CACurrentMediaTime()
         // Motive: genaue Erkennung (mit Vordergrund-Masken) nur auf dem letzten Bild,
@@ -1222,15 +1337,33 @@ final class CameraModel: NSObject, ObservableObject {
         let hasPerson = subjects.contains { $0.kind != .object }
         let full = fullScore?.score ?? 0
         // Ohne erkanntes Motiv entscheidet GAIC allein; schwach ist nur ein Gebrauchsfoto ohne Menschen
-        let tooWeak = (fullScore?.utility == true && !hasPerson) || (subjects.isEmpty && !GAIC.shared.available)
+        let tooWeak = (fullScore?.utility == true && !hasPerson && want == nil) || (subjects.isEmpty && !GAIC.shared.available)
 
         var brain = subjects.map { ScanBrain.Subject(box: $0.box, kind: $0.kind, name: nil) }
+        // Angetipptes Motiv: das kleinste erkannte unter dem Finger, sonst ein Feld um den Finger
+        var markedIndex: Int?
+        if let w = want {
+            markedIndex = brain.indices.filter { brain[$0].box.insetBy(dx: -0.03, dy: -0.03).contains(w) && brain[$0].box.width * brain[$0].box.height < 0.6 }
+                .min { brain[$0].box.width * brain[$0].box.height < brain[$1].box.width * brain[$1].box.height }
+            if markedIndex == nil {
+                let b = CGRect(x: w.x - 0.12, y: w.y - 0.09, width: 0.24, height: 0.18).intersection(Composer.full)
+                brain.append(ScanBrain.Subject(box: b, kind: .object, name: nil))
+                markedIndex = brain.count - 1
+            }
+        }
+        let photographer = Photographer.named(settings.photographer)
+        var alts: [CGRect] = []
+        var composition: String?
         // Wärme-Schutz: heißes iPhone rechnet weniger (ein Bild, keine Tiefe)
         if GAIC.shared.available, !tooWeak, !hot, brain.count > 1 {
             ScanBrain.depth(&brain, in: small)
         }
         if hot { DevLog.shared.log("wärme", "iPhone heiß, Scan rechnet sparsam") }
-        if GAIC.shared.available, !tooWeak, let ranked = ScanBrain.rank(small, features: features, subjects: brain, avoid: avoidNow) {
+        if GAIC.shared.available, !tooWeak, var ranked = ScanBrain.rank(small, features: features, subjects: brain, avoid: avoidNow, photographer: photographer) {
+            if let k = markedIndex {
+                let mine = ranked.cands.filter { $0.subject == k }
+                if !mine.isEmpty { ranked.cands = mine }
+            }
             // GAIC bewertet, Apple Intelligence wählt das Motiv und spricht, die Regeln entscheiden
             ScanBrain.name(&brain, in: small)
             let labels = AutoRecipe.classify(small).prefix(6).map { $0.0 }
@@ -1251,7 +1384,12 @@ final class CameraModel: NSObject, ObservableObject {
                let f = d.frame, alt.score >= (ranked.cands.first { $0.rect == f }?.score ?? 0) - 0.3 * ranked.spread {
                 d.frame = alt.rect   // nach verlorenem Rahmen den alten Ort bevorzugen
             }
+            // Selbst gewähltes Motiv: rahmen, auch wenn das ganze Bild ähnlich gut wäre
+            if d.frame == nil, markedIndex != nil, let b = top, b.rect.width < 0.999 { d.frame = b.rect; d.subject = b.subject }
             frame = d.frame
+            if let f = d.frame { alts = ScanBrain.variants(ranked, chosen: f).map(\.rect) }
+            composition = LookPicker.composition(frame: d.frame ?? Composer.full, subject: d.subject.map { brain[$0].box },
+                                                 name: d.subject.flatMap { brain[$0].name })
             frameSubject = d.subject.map { brain[$0].box }
             hint = frame == nil ? nil : (ai?.hint ?? ScanBrain.fallbackHint(frame: frame, subject: d.subject.map { brain[$0] }, style: style))
             aiLook = ai?.look
@@ -1307,9 +1445,13 @@ final class CameraModel: NSObject, ObservableObject {
             }
         }
 
+        // Look-Vorschläge für den gewählten Ausschnitt
+        let lookImage = Composer.fixed(frame.map { Composer.crop(small, $0) } ?? small, maxSide: 360)
+        let suggestedLook = aiLook
         DevLog.shared.log("scan", "Motive \(Int((tSubjects - tScan) * 1000)) ms, gesamt \(Int((CACurrentMediaTime() - tScan) * 1000)) ms nach dem Sammeln")
         analysisQ.async { [self] in
         // Aus dem aufrechten Bild zurück in den Sucher
+        var alts = alts.map { Held.toFinder($0, turn) }
         var frame = frame.map { Held.toFinder($0, turn) }, frameSubject = frameSubject.map { Held.toFinder($0, turn) }
         // Während gerechnet wurde, hat sich das iPhone bewegt: Rahmen und Motiv mitschieben
         gyroLock.lock(); let gNow = gyroTotal; gyroLock.unlock()
@@ -1321,6 +1463,7 @@ final class CameraModel: NSObject, ObservableObject {
             if abs(dx) + abs(dy) > 0.003 {
                 frame = frame?.offsetBy(dx: dx, dy: dy)
                 frameSubject = frameSubject?.offsetBy(dx: dx, dy: dy)
+                alts = alts.map { $0.offsetBy(dx: dx, dy: dy) }
                 DevLog.shared.log("scan", "Rahmen um \(String(format: "%.3f / %.3f", dx, dy)) nachgeführt")
             }
         }
@@ -1340,6 +1483,8 @@ final class CameraModel: NSObject, ObservableObject {
         frameRect = frame
         filter.reset()
         earnedReach = false
+        alternates = alts
+        chosenBase = frame ?? .zero
         if let f = frame {
             guideAspect = max(0.2, f.width / max(f.height, 0.01))
             // Verfolgt wird das Motiv selbst (hat Kontur und Textur), nicht der Ausschnitt mit leerem Rand.
@@ -1349,6 +1494,7 @@ final class CameraModel: NSObject, ObservableObject {
                               width: f.width / sub.width, height: f.height / sub.height)
             startTracker(toFull(sub))
         } else { tracker = nil }
+        let altCount = alts.count, compositionCopy = composition
         let hintCopy = hint, lookCopy = aiLook, frameCopy = frame, subjCopy = frameSubject
         DispatchQueue.main.async {
             self.scanHint = hintCopy
@@ -1357,9 +1503,31 @@ final class CameraModel: NSObject, ObservableObject {
             self.scanSubject = subjCopy
             self.guide = state
             self.weakScene = state == .weak
+            self.variantCount = frameCopy == nil ? 0 : altCount + 1
+            self.variantIndex = 0
+            self.compositionNote = compositionCopy
             self.plan = frame.map { self.guidePlan($0) } ?? (state == .reached ? self.guidePlan(Composer.full) : nil)
             if state == .reached && self.settings.haptics { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
         }
+        }
+        // Danach, damit der Rahmen nicht darauf wartet
+        guard settings.lookPicks, state != .weak else {
+            DispatchQueue.main.async { self.picks = [] }
+            return
+        }
+        let found = LookPicker.picks(for: lookImage, ai: suggestedLook, photographer: photographer, style: settings.editStyle)
+        DispatchQueue.main.async {
+            guard self.guide == .guiding || self.guide == .reached else { return }
+            self.picks = found
+            // Ersten Vorschlag gleich zeigen, außer der Filter ist selbst gewählt
+            if let first = found.first, self.grade.isNone || self.grade.suggested {
+                var g = first.grade
+                g.suggested = true
+                self.grade = g
+                self.showNote("\(first.title): \(first.reason)", then: self.compositionNote)
+            } else {
+                self.showNote(self.compositionNote)
+            }
         }
     }
 
@@ -1555,7 +1723,7 @@ extension CameraModel: AVCapturePhotoCaptureDelegate {
                     self.toast = left > 0 ? "Noch \(left) Bilder. Entwicklung morgen ab 8 Uhr" : "Film voll. Entwicklung morgen ab 8 Uhr"
                 }
                 self.busyCapture = false
-                if k != .disposable { self.job = item }
+                if k != .disposable { self.finished(item) }
             }
         }
     }
@@ -1574,9 +1742,17 @@ extension CameraModel: AVCapturePhotoCaptureDelegate {
             let item = self.library.add(original: data, raw: false, processed: nil, params: params, ext: "jpg", note: label, mode: modeName)
             DispatchQueue.main.async {
                 self.busyCapture = false
-                self.job = item
+                self.finished(item)
             }
         }
+    }
+
+    /// Nach dem Foto: Editor öffnen, oder in der Kamera bleiben und im Hintergrund entwickeln
+    func finished(_ item: LibraryItem) {
+        guard settings.afterShot == "Kamera" else { job = item; return }
+        picks = []
+        showToast("Gesichert, wird entwickelt")
+        Task.detached(priority: .userInitiated) { await LibraryStore.shared.develop(item) }
     }
 
     static func bestShot(_ datas: [Data?]) -> Int {
@@ -1677,6 +1853,8 @@ extension CameraModel {
         mode = m
         if m.isVideo || old.isVideo { switchCaptureMode(m) }
         suggested = nil
+        picks = []
+        note = nil
         clearFrame()
         doubleFirst = nil
         doubleFirstCI = nil
@@ -2228,7 +2406,7 @@ extension CameraModel {
         let stab = settings.videoStab && m != .timelapse
         let follow = settings.videoFollow && (m == .video || m == .slowmo)
         fx.bars = m == .cinema && held != 0
-        fx.setLook(look, lut: lut)
+        fx.setGrade(grade)
         if audio { AVCaptureDevice.requestAccess(for: .audio) { _ in } }
         let target: AspectRatio = video ? .r9x16 : photoAspect
         frameAspect = video ? 9.0 / 16.0 : 3.0 / 4.0
@@ -2319,7 +2497,7 @@ extension CameraModel {
         if dolly { showToast("Langsam rückwärts gehen, Motiv bleibt gleich groß", seconds: 3) }
         analysisQ.async { self.dollyFlag = dolly; self.dollyRef = nil }
         rampSlow = false
-        fx.setLook(look, lut: lut)
+        fx.setGrade(grade)
         clearFrame()
         videoTip = nil
         videoQ.async {

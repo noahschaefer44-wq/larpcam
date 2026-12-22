@@ -131,6 +131,38 @@ final class LibraryStore: ObservableObject {
         return item
     }
 
+    /// Kopie mit anderer Bearbeitung; das Original bleibt, wie es ist
+    func duplicate(_ item: LibraryItem, params: EditParams, mode: String) -> LibraryItem? {
+        var copy = item
+        copy.id = UUID()
+        copy.created = Date()
+        copy.params = params
+        copy.mode = mode
+        copy.analyzed = true
+        copy.score = nil
+        guard (try? FileManager.default.copyItem(at: dir(item.id), to: dir(copy.id))) != nil else { return nil }
+        save(copy)
+        let done = copy
+        LibraryStore.onMain { self.items.insert(done, at: 0) }
+        return copy
+    }
+
+    /// Entwickelt ein Foto ohne Editor, für „In der Kamera bleiben“
+    func develop(_ item: LibraryItem) async {
+        guard let src = source(item) else { return }
+        let proxy = Composer.baked(Composer.downscaled(Composer.origin(src), maxSide: 1200))
+        let (p, _) = await AutoEdit.analyze(proxy, item.params)
+        let geo = Develop.geometry(proxy, p)
+        let out = Develop.tone(geo, p, auto: p.auto ? geo.autoAdjustmentFilters(options: [.redEye: false]) : [])
+        let cg = Composer.ctx.createCGImage(out, from: out.extent)
+        await MainActor.run {
+            guard var now = self.items.first(where: { $0.id == item.id }), !now.analyzed else { return }
+            now.params = p
+            now.analyzed = true
+            self.update(now, thumb: cg)
+        }
+    }
+
     func save(_ item: LibraryItem) {
         guard let data = try? JSONEncoder().encode(item) else { return }
         // atomar: wird die App mittendrin beendet, bleibt die alte Datei heil

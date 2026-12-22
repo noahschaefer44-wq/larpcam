@@ -1,7 +1,7 @@
 #include <metal_stdlib>
 using namespace metal;
 
-// Muss zu OverlayUniforms in Viewfinder.swift passen (72 Byte)
+// Muss zu OverlayUniforms in Viewfinder.swift passen (80 Byte)
 struct OverlayUniforms {
     float4 crop;      // x, y, w, h normalisiert, oben links
     float2 subject;
@@ -14,6 +14,9 @@ struct OverlayUniforms {
     float aligned;    // 1 = Sweet Spot erreicht
     float grid;       // 0 aus, 1 Drittel, 2 Goldener Schnitt, 3 Diagonalen, 4 Kreuz, 5 Quadrat
     float turn;       // Vierteldrehung beim Halten: 0 hochkant, sonst quer
+    float scan;       // Sekunden seit Scan-Beginn, unter 0 = aus
+    float sweep;      // 0…1 Lichtstreifen beim Filterwechsel, unter 0 = aus
+    float ring;       // 0…1 Zielring in der Rahmenmitte
 };
 
 struct VOut {
@@ -64,7 +67,38 @@ fragment float4 overlayFragment(VOut in [[stage_in]], constant OverlayUniforms& 
         float sd = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - rad;
         c = over(c, acc, stroke(abs(sd), (u.aligned > 0.5 ? 4.5 : 3.5) * k));
 
-        // Kein Pfeil, keine Linie: nur der Rahmen zeigt, wohin es geht
+        // Zielring in der Rahmenmitte und Fadenkreuz in der Bildmitte: beides zusammenbringen
+        if (u.ring > 0.01) {
+            float rd = abs(length(px - cc) - 13.0 * k);
+            c = over(c, float3(0.0), stroke(rd, 4.5 * k) * 0.3 * u.ring);
+            c = over(c, acc, stroke(rd, 2.5 * k) * u.ring);
+            float2 m0 = u.size * 0.5, a0 = abs(px - m0);
+            float cross = min(max(a0.x - 7.0 * k, a0.y), max(a0.y - 7.0 * k, a0.x));
+            c = over(c, ink, stroke(max(cross, 0.0), 2.0 * k) * u.ring);
+        }
+    }
+
+    // Scan: Punktgruppen, die auseinanderlaufen und sich wieder sammeln
+    if (u.scan >= 0.0) {
+        float cell = u.size.x / 4.0;
+        float2 gp = px / cell;
+        float2 id = floor(gp);
+        float wave = 0.5 - 0.5 * cos(u.scan * 3.4 - (id.x + id.y) * 0.35);
+        float spread = mix(0.09, 0.333, wave);
+        float ang = (1.0 - wave) * 0.9;
+        float2 q = (fract(gp) - 0.5);
+        q = float2(q.x * cos(ang) - q.y * sin(ang), q.x * sin(ang) + q.y * cos(ang));
+        float2 near = clamp(round(q / spread), -1.0, 1.0) * spread;
+        float dd = length(q - near) * cell;
+        float fade = smoothstep(0.0, 0.25, u.scan);
+        c = over(c, mix(ink, acc, 0.35 + 0.65 * wave), (1.0 - smoothstep(1.5 * k, 2.3 * k, dd)) * 0.9 * fade);
+    }
+
+    // Filterwechsel: ein heller Streifen läuft einmal durchs Bild
+    if (u.sweep >= 0.0) {
+        float x = mix(-0.15, 1.15, u.sweep);
+        float band = exp(-pow((in.uv.x - x) / 0.055, 2.0));
+        c = over(c, float3(1.0), band * 0.38);
     }
 
     // Gitter, wenn kein Rahmen geführt wird

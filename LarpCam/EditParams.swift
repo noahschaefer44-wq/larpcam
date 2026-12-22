@@ -138,6 +138,15 @@ struct EditParams: Codable, Equatable {
     var autoLabels: [String]?
     /// Stimmung, die Apple Intelligence beim Scan vorgeschlagen hat
     var aiLook: String?
+    /// Look, der schon im Sucher an war: gilt vor der Automatik
+    var pickedLook: String?
+    var pickedAmount: Double?
+    /// KI-Licht aus Tiefe und Motivmaske, 0…1: Blitz von vorn, Sonne von hinten, Dunst in der Ferne
+    var flash: Double?
+    var sun: Double?
+    var haze: Double?
+    var needsDepth: Bool { aiBlur > 0 || (flash ?? 0) > 0 || (haze ?? 0) > 0 }
+    var relights: Bool { (flash ?? 0) > 0 || (sun ?? 0) > 0 || (haze ?? 0) > 0 }
     /// Haut vor Farbverschiebungen des Looks schützen, 0…1
     var skinProtect: Double?
     /// Entrauschen vor dem Korn, 0…1
