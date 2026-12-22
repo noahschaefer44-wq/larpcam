@@ -3,7 +3,7 @@ name: IPA bauen
 on:
   push:
     branches: [main]
-    paths-ignore: ["README.md", "docs/**", "tools/train_gaic.py", "tools/convert_gaic.py", ".github/workflows/gaic.yml", ".github/dependabot.yml"]
+    paths-ignore: ["README.md", "CLAUDE.md", ".claude/**", "scripts/xcb.sh", ".github/workflows/pr-check.yml", "docs/**", "tools/train_gaic.py", "tools/convert_gaic.py", ".github/workflows/gaic.yml", ".github/dependabot.yml"]
   workflow_run:
     workflows: ["GAIC umwandeln"]
     types: [completed]

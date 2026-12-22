@@ -1,0 +1,97 @@
+name: PR prüfen
+
+on:
+  pull_request:
+    paths: ["LarpCam/**", "LarpCamTests/**", "project.yml", ".github/workflows/pr-check.yml"]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: pr-check-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    # Nur Zweige aus diesem Repo: Forks bekommen kein Schreibrecht
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+
+      - name: Neuestes Xcode wählen
+        run: |
+          X=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
+          if [ -n "$X" ]; then sudo xcode-select -s "$X"; fi
+          xcodebuild -version
+
+      - uses: actions/cache/restore@v4
+        with:
+          path: SourcePackages
+          key: spm-${{ hashFiles('project.yml') }}
+
+      - name: Projekt erzeugen
+        run: |
+          brew install xcodegen
+          xcodegen generate
+
+      - name: Simulator starten
+        run: |
+          UDID=$(xcrun simctl list devices available -j | python3 -c "import json,sys; d=json.load(sys.stdin)['devices']; print(next(x['udid'] for k,v in d.items() if 'iOS' in k for x in v if x['name'].startswith('iPhone')))")
+          echo "UDID=$UDID" >> "$GITHUB_ENV"
+          xcrun simctl boot "$UDID" || true
+          xcrun simctl bootstatus "$UDID" -b
+
+      - name: Bauen
+        run: |
+          scripts/xcb.sh -project LarpCam.xcodeproj -scheme LarpCam -destination "id=$UDID" \
+            -derivedDataPath build -clonedSourcePackagesDirPath SourcePackages \
+            -skipPackagePluginValidation CODE_SIGNING_ALLOWED=NO build-for-testing
+
+      - name: Bilder aufnehmen
+        run: |
+          APP=build/Build/Products/Debug-iphonesimulator/LarpCam.app
+          ID=app.larpcam.camera
+          OUT="$RUNNER_TEMP/screens/pr-${{ github.event.pull_request.number }}"
+          mkdir -p "$OUT"
+          xcrun simctl install "$UDID" "$APP"
+          xcrun simctl privacy "$UDID" grant camera "$ID" || true
+          shot() { # Name, dann Startargumente
+            local name="$1"; shift
+            xcrun simctl terminate "$UDID" "$ID" 2>/dev/null || true
+            xcrun simctl launch "$UDID" "$ID" "$@"
+            sleep 8
+            xcrun simctl io "$UDID" screenshot "$OUT/$name.png"
+          }
+          shot einstieg
+          shot kamera -onboarded YES
+          xcrun simctl ui "$UDID" content_size accessibility-large
+          shot einstieg-grosse-schrift
+          xcrun simctl ui "$UDID" content_size large
+          echo "${{ github.event.pull_request.head.sha }}" > "$OUT/commit.txt"
+
+      - name: Bilder in den Zweig pr-screens legen
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NR: ${{ github.event.pull_request.number }}
+        run: |
+          cd "$RUNNER_TEMP/screens"
+          git init -q -b pr-screens
+          git config user.name "LarpCam CI"; git config user.email "ci@larpcam.invalid"
+          git add -A && git commit -qm "PR $NR"
+          git push -qf "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" pr-screens
+
+      - name: Tests ohne KI-Modelle
+        run: |
+          scripts/xcb.sh -project LarpCam.xcodeproj -scheme LarpCam -destination "id=$UDID" \
+            -derivedDataPath build -clonedSourcePackagesDirPath SourcePackages \
+            -skipPackagePluginValidation CODE_SIGNING_ALLOWED=NO \
+            -only-testing:LarpCamTests/PipelineTests/testEditorRendersAndReactsToEdits \
+            -only-testing:LarpCamTests/PipelineTests/testLooksAndLUTs \
+            -only-testing:LarpCamTests/CoreTests \
+            -only-testing:LarpCamTests/CreativeTests/testScenePlans \
+            test-without-building
