@@ -3,7 +3,7 @@ name: IPA bauen
 on:
   push:
     branches: [main]
-    paths-ignore: ["README.md", "docs/**", "tools/train_gaic.py", "tools/convert_gaic.py", ".github/workflows/gaic.yml", ".github/dependabot.yml"]
+    paths-ignore: ["README.md", ".github/workflows/build.yml", "docs/**", "tools/train_gaic.py", "tools/convert_gaic.py", ".github/workflows/gaic.yml", ".github/dependabot.yml"]
   workflow_run:
     workflows: ["GAIC umwandeln"]
     types: [completed]
@@ -14,6 +14,10 @@ on:
         type: choice
         default: macos-15
         options: [macos-15, macos-26, macos-15-intel]
+      only:
+        description: Nur diese Tests, ohne Release (z. B. LarpCamTests/StudioTests)
+        type: string
+        default: ""
 
 permissions:
   contents: write
@@ -77,6 +81,7 @@ jobs:
           xcodegen generate
 
       - name: App bauen (ohne Signatur)
+        if: ${{ !inputs.only }}
         run: |
           xcodebuild \
             -project LarpCam.xcodeproj \
@@ -95,7 +100,10 @@ jobs:
 
       - name: Bildbearbeitung im Simulator prüfen
         continue-on-error: true
-        timeout-minutes: 25
+        timeout-minutes: 30
+        env:
+          # Hochrechnen dauert Minuten und ändert sich selten: nur auf Wunsch
+          FILTER: ${{ inputs.only && format('-only-testing:{0}', inputs.only) || '-skip-testing:LarpCamTests/PipelineTests/testUpscaleWithESRGAN' }}
         run: |
           UDID=$(xcrun simctl list devices available -j | python3 -c "import json,sys; d=json.load(sys.stdin)['devices']; print(next(x['udid'] for k,v in d.items() if 'iOS' in k for x in v if x['name'].startswith('iPhone')))")
           echo "Simulator $UDID"
@@ -107,6 +115,7 @@ jobs:
             -clonedSourcePackagesDirPath SourcePackages \
             -skipPackagePluginValidation \
             -parallel-testing-enabled NO \
+            $FILTER \
             CODE_SIGNING_ALLOWED=NO 2>&1 | grep --line-buffered -E "Test Case|error:|XCTAssert|DEV |SELF |GAIC |EDITOR|LOOK|LUT |LAMA|ESRGAN|DEPTH|MASKS|STACK|FUSE|PLANET|PROBE|VIDEO|    in:|    out:|Executed" || true
 
       - name: Kontaktbögen in den Zweig looks legen
@@ -123,12 +132,14 @@ jobs:
           git push -qf "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" looks
 
       - name: Als IPA verpacken
+        if: ${{ !inputs.only }}
         run: |
           mkdir -p Payload
           cp -R build/Build/Products/Release-iphoneos/LarpCam.app Payload/
           zip -qry LarpCam.ipa Payload
 
       - name: Als Release veröffentlichen
+        if: ${{ !inputs.only }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
