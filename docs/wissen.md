@@ -25,7 +25,7 @@ Nicht ohne neuen Grund wiederholen.
 | --- | --- |
 | Hintergrund-Unschärfe im Kino-Modus automatisch | Entfernt, Segmentierung nicht sauber genug |
 | Scan läuft von selbst | Ersetzt durch Knopfdruck. `autoScan` ist als Einstellung noch da, Standard aus |
-| Auslösen, sobald der Rahmen passt | Nur noch nach echter Führung, bei Menschen erst mit offenen Augen |
+| Auslösen, sobald der Rahmen passt | Nur noch nach echter Führung, bei Menschen wartet die App höchstens zwei Sekunden auf offene Augen |
 | Scan und Apple Intelligence hintereinander | Sucher fror ein. Jetzt eigene Warteschlange, ihr Hinweis kommt notfalls nach |
 | KI-Bilder über Bitmaps ein- und ausgeben | LaMa lag versetzt. Jetzt über Pixelpuffer |
 | GAIC mit Profi-Fotos nachtrainiert | Auf dem Testsatz nicht besser (IoU 0,680 vorher und nachher). Original wird ausgeliefert |
