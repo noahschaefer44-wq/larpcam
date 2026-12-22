@@ -331,7 +331,7 @@ final class CoreTests: XCTestCase {
         _ = ColorEngine.cube(p)
         print("DEV Farbwürfel \(Int((CACurrentMediaTime() - t) * 1000)) ms")
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("gross.jpg")
-        try? PipelineTests.sample(6000, 8000).jpegData(compressionQuality: 0.9)?.write(to: file)
+        try? PipelineTests.sample(4000, 6000).jpegData(compressionQuality: 0.9)?.write(to: file)
         let big = CIImage(contentsOf: file)!
         let lazyProxy = Composer.downscaled(big, maxSide: 1600), baked = Composer.baked(lazyProxy)
         for (name, img) in [("bisher", lazyProxy), ("fest", baked)] {

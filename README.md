@@ -1,17 +1,20 @@
 # LarpCam
 
-Private Experiment: eine iOS-Kamera, die den Bildausschnitt findet, dich hinführt, auslöst und das Foto wie im Labor entwickelt. Inspiriert von der App Framed. Alle Texte, Looks, Posen und Grafiken sind eigene Umsetzungen.
+Private Experiment: eine iOS-Kamera, die den Bildausschnitt findet, dich hinführt, auslöst und das Foto wie im Labor entwickelt. Inspiriert von den Apps Framed und Doka. Alle Texte, Looks, Posen und Grafiken sind eigene Umsetzungen.
 
 **Download:** [neuester Build](https://github.com/noahschaefer44-wq/larpcam/releases/latest) als unsignierte IPA, zu installieren mit AltStore, Sideloadly oder TrollStore.
 
 ## Wie es arbeitet
 
-1. **Scan** auf Knopfdruck: sechs Bilder in gut einer Sekunde. Apples Vision findet die Motive (Personen, Gesichter, Vordergrund-Masken), das Tiefenmodell sagt, was vorne liegt.
-2. **GAIC** bewertet rund 500 Ausschnitte im gewählten Format, gemittelt über drei Bilder. Regeln verhindern angeschnittene Gesichter und Motive am Rand, ein Horizont soll nicht mittig liegen.
+1. **Scan** auf Knopfdruck: vier Bilder in gut einer halben Sekunde, gerechnet wird schon beim Sammeln. Apples Vision findet die Motive (Personen, Gesichter, Vordergrund-Masken), das Tiefenmodell sagt, was vorne liegt.
+2. **GAIC** bewertet gut 300 Ausschnitte im gewählten Format, gemittelt über zwei Bilder. Regeln verhindern angeschnittene Gesichter und Motive am Rand, ein Horizont soll nicht mittig liegen.
 3. **Apple Intelligence** (auf dem Gerät) wählt das Hauptmotiv, schreibt den Hinweis und schlägt eine Stimmung vor. Bei Uneinigkeit entscheiden die Regeln.
 4. **Führung:** gelber Rahmen, am Motiv verankert, mit Bewegungssensor. Mittig gehalten zoomt die Kamera, vibriert und löst aus, bei Menschen erst mit offenen Augen.
 5. **Entwickler:** Belichtung, Weißabgleich und Tonwerte, dann Farbe oder Schwarzweiß nach der Farbigkeit (Hasler und Süsstrunk), dann ein ruhiger Look. Hauttöne werden geschützt, dunkle Bilder vor dem Korn entrauscht.
-6. **Lernen:** Jede Korrektur am Zuschnitt verschiebt einen kleinen, begrenzten Bonus zur GAIC-Wertung (paarweises Lernen auf dem Gerät).
+6. **Look-Vorschläge:** Nach dem Scan zeigt der Sucher live bis zu vier passende Looks mit Begründung. Der gewählte Look geht so ins Foto.
+7. **KI-Fotografen:** Porträt, Landschaft, Street, Food, Minimal und Analog bevorzugen andere Ausschnitte und Looks. Ein angetipptes Motiv hat Vorrang.
+8. **KI-Retusche:** neues Licht (Blitz, Gegenlicht, Nebel und mehr) aus Tiefe und Motivmaske, als neues Foto. Gesichter und Formen bleiben unverändert.
+9. **Lernen:** Jede Korrektur am Zuschnitt verschiebt einen kleinen, begrenzten Bonus zur GAIC-Wertung (paarweises Lernen auf dem Gerät).
 
 ## Training
 
