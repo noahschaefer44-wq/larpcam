@@ -37,13 +37,13 @@ jobs:
         with:
           python-version: "3.11"
 
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         id: models
         with:
           path: LarpCam/MLModels
           key: models-${{ hashFiles('tools/fetch_models.py') }}
 
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: SourcePackages
           key: spm-${{ hashFiles('project.yml') }}
