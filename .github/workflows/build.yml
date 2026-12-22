@@ -8,6 +8,12 @@ on:
     workflows: ["GAIC umwandeln"]
     types: [completed]
   workflow_dispatch:
+    inputs:
+      runner:
+        description: Rechnertyp, falls für den Standard keiner frei ist
+        type: choice
+        default: macos-15
+        options: [macos-15, macos-26, macos-15-intel]
 
 permissions:
   contents: write
@@ -15,7 +21,7 @@ permissions:
 
 jobs:
   build:
-    runs-on: macos-26
+    runs-on: ${{ inputs.runner || 'macos-15' }}
     timeout-minutes: 60
     # Neuer Build bricht den alten ab, spart Minuten (auf Job-Ebene, damit übersprungene Läufe nichts abbrechen)
     concurrency:
