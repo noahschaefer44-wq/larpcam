@@ -15,10 +15,10 @@ iOS-Kamera, die den besten Bildausschnitt findet, dorthin führt, auslöst und d
 - `LarpCamApp.swift`: Einstieg, `Palette`, Glas-Stil. `RootView` zeigt `OnboardingView` oder `CameraScreen`.
 - `CameraModel.swift`: Kamera, Scan, Führung, Auslösen, Video. `CameraScreen.swift`: Oberfläche dazu.
 - `ScanBrain.swift`, `CropEngine.swift`, `GAIC.swift`, `SceneAnalyzer.swift`: Ausschnitt finden.
-- `AutoRecipe.swift`, `Develop.swift`, `Looks.swift`, `ColorEngine.swift`: Foto entwickeln.
+- `AutoRecipe.swift`, `Develop.swift`, `Looks.swift`, `ColorEngine.swift`: Foto entwickeln. `Grade.swift`, `FilterViews.swift`: Filter im Sucher, Look-Vorschläge, KI-Fotografen. `Retouch.swift`: neues Licht.
 - `EditorScreen.swift`, `LibraryScreen.swift`, `Library.swift`: Bearbeiten und Speichern.
 
-Mehr: docs/architecture.md
+Mehr: docs/architecture.md. Wünsche, Fehlversuche und feste Regeln: docs/wissen.md, vor größeren Änderungen lesen.
 
 ## Regeln
 
@@ -30,7 +30,7 @@ Mehr: docs/architecture.md
 
 ## Arbeitsweise
 
-- `CameraModel`, `EditorScreen` und `CameraScreen` sind zusammen rund 248 KB. Nie ganz lesen: erst nach Symbol oder `// MARK:` suchen, dann nur den Bereich.
+- `CameraModel`, `EditorScreen` und `CameraScreen` sind zusammen rund 260 KB. Nie ganz lesen: erst nach Symbol oder `// MARK:` suchen, dann nur den Bereich.
 - Kleine Änderung direkt machen. Einen Agenten nur für eine abgegrenzte Aufgabe, zwei gleichzeitig nur ohne gemeinsame Dateien.
 - Ohne Mac ist kein Build möglich. Dann einen Pull Request öffnen: `pr-check` baut, startet den Simulator und legt Bilder in den Zweig `pr-screens`.
 - Oberfläche gilt erst als geprüft, wenn ein Bild davon angesehen wurde (Skill `visual-check`). Sucher, Fokus und Vibration prüft nur ein echtes iPhone.
@@ -38,4 +38,4 @@ Mehr: docs/architecture.md
 
 ## Doku
 
-docs/architecture.md · design-system.md · decisions.md · current-task.md · development-workflows.md · testing.md
+docs/wissen.md · architecture.md · design-system.md · decisions.md · current-task.md · development-workflows.md · testing.md
