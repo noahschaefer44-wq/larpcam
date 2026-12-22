@@ -15,7 +15,7 @@ permissions:
 
 jobs:
   build:
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 60
     # Neuer Build bricht den alten ab, spart Minuten (auf Job-Ebene, damit übersprungene Läufe nichts abbrechen)
     concurrency:
