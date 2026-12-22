@@ -30,8 +30,13 @@ final class EditorModel: ObservableObject {
     private var proxy: CIImage?
     private var autoFilters: [CIFilter] = []
     private var autoKey = ""
-    private var renderTask: Task<Void, Never>?
+    // Vorschau: immer nur eine Berechnung gleichzeitig, danach sofort die mit den neuesten Werten
+    private var rendering = false
+    private var renderAgain = false
     private let queue = DispatchQueue(label: "larpcam.editor", qos: .userInitiated)
+    /// Kleine Vorschaubilder auf eigener Spur, damit die Regler nicht warten müssen
+    private let thumbQ = DispatchQueue(label: "larpcam.editor.thumbs", qos: .utility)
+    private var thumbRun = 0
 
     init(item: LibraryItem) {
         self.item = item
@@ -44,7 +49,8 @@ final class EditorModel: ObservableObject {
         analyzing = !item.analyzed
         queue.async {
             guard let src = self.store.source(self.item) else { return }
-            let proxy = Composer.downscaled(Composer.origin(src), maxSide: 1600)
+            // Fest gerechnete Arbeitskopie: sonst entpackt jede Reglerbewegung das volle 48-MP-Original neu
+            let proxy = Composer.baked(Composer.downscaled(Composer.origin(src), maxSide: 1600))
             self.source = src
             self.proxy = proxy
             let og = Composer.ctx.createCGImage(Composer.downscaled(proxy, maxSide: 1200), from: Composer.downscaled(proxy, maxSide: 1200).extent)
@@ -123,6 +129,7 @@ final class EditorModel: ObservableObject {
 
     func prepareMasks() {
         let p0 = params
+        ModelKit.shared.warmUp([.lama])
         queue.async {
             guard let proxy = self.proxy else { return }
             _ = self.masksFor(p0, geo: Develop.geometry(proxy, p0), force: true)
@@ -153,45 +160,60 @@ final class EditorModel: ObservableObject {
         }
     }
 
-    /// Vorschau neu entwickeln, entprellt
+    /// Vorschau neu entwickeln. Läuft schon eine Berechnung, folgt direkt danach die mit dem neuesten Stand:
+    /// so bewegt sich das Bild beim Ziehen am Regler mit, statt erst beim Loslassen.
     func render() {
-        renderTask?.cancel()
-        let p = params
-        renderTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 30_000_000)
-            guard let self, !Task.isCancelled else { return }
-            let image: UIImage? = await withCheckedContinuation { cont in
-                self.queue.async {
-                    guard let proxy = self.proxy else { cont.resume(returning: nil); return }
-                    let geo = Develop.geometry(proxy, p)
-                    let ai = AITools.apply(geo, p, masks: self.masksFor(p, geo: geo))
-                    let out = Develop.tone(ai, p, auto: self.filters(for: p, base: geo))
-                    guard let cg = Composer.ctx.createCGImage(out, from: out.extent) else { cont.resume(returning: nil); return }
-                    var q = p
-                    if !self.showFrame { q.frame = .plain; q.dateStamp = false }
-                    cont.resume(returning: UIImage(cgImage: FrameComposer.compose(cg, q)))
-                }
-            }
-            if !Task.isCancelled, let image {
-                await MainActor.run { self.preview = image }
+        if rendering { renderAgain = true; return }
+        rendering = true
+        let p = params, framed = showFrame
+        queue.async { [weak self] in
+            guard let self else { return }
+            let image = autoreleasepool { self.develop(p, framed: framed) }
+            DispatchQueue.main.async {
+                if let image { self.preview = image }
+                self.rendering = false
+                if self.renderAgain { self.renderAgain = false; self.render() }
             }
         }
+    }
+
+    /// Ein Vorschaubild (läuft auf `queue`)
+    private func develop(_ p: EditParams, framed: Bool) -> UIImage? {
+        guard let proxy else { return nil }
+        let geo = Develop.geometry(proxy, p)
+        let ai = AITools.apply(geo, p, masks: masksFor(p, geo: geo))
+        // Apples Auto-Filter suchen Gesichter und messen das Bild: nur rechnen, wenn sie auch gebraucht werden
+        let out = Develop.tone(ai, p, auto: p.auto ? filters(for: p, base: geo) : [])
+        guard let cg = Composer.ctx.createCGImage(out, from: out.extent) else { return nil }
+        var q = p
+        if !framed { q.frame = .plain; q.dateStamp = false }
+        return UIImage(cgImage: FrameComposer.compose(cg, q))
     }
 
     /// Jeder Look auf dem echten Foto
     func renderLookThumbs() {
         let base = params
+        thumbRun += 1
+        let run = thumbRun
         queue.async {
             guard let proxy = self.proxy else { return }
-            let small = Composer.downscaled(proxy, maxSide: 240)
+            let small = Composer.baked(Composer.downscaled(proxy, maxSide: 240))
+            self.thumbQ.async {
             var out: [FilmLook: UIImage] = [:]
-            for l in FilmLook.allCases {
+            var autoOnce: [CIFilter]?
+            func auto(_ p: EditParams, _ geo: CIImage) -> [CIFilter] {
+                guard p.auto else { return [] }
+                if autoOnce == nil { autoOnce = geo.autoAdjustmentFilters(options: [.redEye: false]) }
+                return autoOnce ?? []
+            }
+            // nur „Ohne“ wird noch gezeigt, die Looks kommen aus den Rezepten
+            for l in [FilmLook.natural] {
                 var p = base
                 p.apply(l)
                 p.frame = .plain
                 p.dateStamp = false
                 let geo = Develop.geometry(small, p)
-                let img = Develop.tone(geo, p, auto: p.auto ? geo.autoAdjustmentFilters(options: [.redEye: false]) : [])
+                let img = Develop.tone(geo, p, auto: auto(p, geo))
                 if let cg = Composer.ctx.createCGImage(img, from: img.extent) { out[l] = UIImage(cgImage: cg) }
             }
             var rec: [String: UIImage] = [:]
@@ -202,12 +224,14 @@ final class EditorModel: ObservableObject {
                 p.dateStamp = false
                 p.grain = 0
                 let geo = Develop.geometry(small, p)
-                let img = Develop.tone(geo, p, auto: p.auto ? geo.autoAdjustmentFilters(options: [.redEye: false]) : [])
+                let img = Develop.tone(geo, p, auto: auto(p, geo))
                 if let cg = Composer.ctx.createCGImage(img, from: img.extent) { rec[r.name] = UIImage(cgImage: cg) }
             }
             DispatchQueue.main.async {
+                guard run == self.thumbRun else { return }   // inzwischen neu angefordert
                 self.lookThumbs = out
                 self.recipeThumbs = rec
+            }
             }
         }
     }
@@ -292,7 +316,8 @@ final class EditorModel: ObservableObject {
                 }
                 var framed = FrameComposer.compose(cg, p)
                 if story { framed = FrameComposer.story(framed, watermark: mark) }
-                cont.resume(returning: UIImage(cgImage: framed).jpegData(compressionQuality: 0.93))
+                cont.resume(returning: self.store.encode(framed, for: self.item)
+                    ?? UIImage(cgImage: framed).jpegData(compressionQuality: 0.95))
             }
         }
     }

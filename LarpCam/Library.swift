@@ -2,6 +2,7 @@ import AVFoundation
 import Foundation
 import CoreImage
 import UIKit
+import ImageIO
 
 struct LibraryItem: Codable, Identifiable, Equatable {
     var id = UUID()
@@ -33,12 +34,17 @@ final class LibraryStore: ObservableObject {
     @Published private(set) var thumbs: [UUID: UIImage] = [:]
 
     private let root: URL
+    private let thumbQ = DispatchQueue(label: "larpcam.thumbs", qos: .utility)
 
     init() {
         let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
         root = docs.appendingPathComponent("Bibliothek", isDirectory: true)
         try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         load()
+    }
+
+    private static func onMain(_ work: @escaping () -> Void) {
+        if Thread.isMainThread { work() } else { DispatchQueue.main.async(execute: work) }
     }
 
     /// Liest auch ältere Bearbeitungen: fehlende Felder bekommen ihren Standardwert
@@ -67,41 +73,69 @@ final class LibraryStore: ObservableObject {
 
     func dir(_ id: UUID) -> URL { root.appendingPathComponent(id.uuidString, isDirectory: true) }
 
+    /// Im Hintergrund, damit die Kamera auch mit hunderten Fotos sofort da ist
     func load() {
-        let dirs = (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? []
-        var list: [LibraryItem] = []
-        var t: [UUID: UIImage] = [:]
-        for d in dirs {
-            guard let data = try? Data(contentsOf: d.appendingPathComponent("item.json")),
-                  let item = LibraryStore.decode(data) else { continue }
-            list.append(item)
-            if let img = UIImage(contentsOfFile: d.appendingPathComponent("thumb.jpg").path) { t[item.id] = img }
+        let root = self.root
+        DispatchQueue.global(qos: .userInitiated).async {
+            let dirs = (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? []
+            var list: [LibraryItem] = []
+            for d in dirs {
+                guard let data = try? Data(contentsOf: d.appendingPathComponent("item.json")),
+                      let item = LibraryStore.decode(data) else { continue }
+                list.append(item)
+            }
+            let found = list.sorted { $0.created > $1.created }
+            DispatchQueue.main.async {
+                // inzwischen aufgenommene oder gelöschte Fotos nicht überschreiben
+                let have = Set(self.items.map(\.id))
+                let fresh = found.filter { !have.contains($0.id) && FileManager.default.fileExists(atPath: self.dir($0.id).path) }
+                self.items = (self.items + fresh).sorted { $0.created > $1.created }
+            }
+            // Vorschaubilder in Portionen, die neuesten zuerst
+            var batch: [UUID: UIImage] = [:]
+            func flush() {
+                let b = batch
+                batch = [:]
+                DispatchQueue.main.async { self.thumbs.merge(b) { now, _ in now } }
+            }
+            for item in found {
+                let path = root.appendingPathComponent(item.id.uuidString).appendingPathComponent("thumb.jpg").path
+                if let img = UIImage(contentsOfFile: path) { batch[item.id] = img.preparingForDisplay() ?? img }
+                if batch.count >= 40 { flush() }
+            }
+            flush()
         }
-        items = list.sorted { $0.created > $1.created }
-        thumbs = t
     }
 
     /// Legt ein neues Foto an. `processed` ist das HEIC zu einem RAW, falls vorhanden.
+    /// Darf (und soll) im Hintergrund laufen: ein ProRAW mit 75 MB zu schreiben hält sonst die Oberfläche an.
     @discardableResult
-    func add(original: Data, raw: Bool, processed: Data?, params: EditParams, ext: String? = nil) -> LibraryItem {
+    func add(original: Data, raw: Bool, processed: Data?, params: EditParams, ext: String? = nil,
+             note: String? = nil, mode: String? = nil, burstOf: Int? = nil, developAt: Date? = nil) -> LibraryItem {
         var item = LibraryItem()
         item.raw = raw
         item.ext = ext ?? (raw ? "dng" : "heic")
         item.params = params
         let d = dir(item.id)
         try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
-        try? original.write(to: d.appendingPathComponent("original." + item.ext))
-        if let processed { try? processed.write(to: d.appendingPathComponent("processed.heic")) }
+        try? original.write(to: d.appendingPathComponent("original." + item.ext), options: .atomic)
+        if let processed { try? processed.write(to: d.appendingPathComponent("processed.heic"), options: .atomic) }
+        item.note = note
+        item.mode = mode
+        item.burstOf = burstOf
+        if let developAt { item.developAt = developAt; item.analyzed = true }
         save(item)
-        items.insert(item, at: 0)
+        let done = item
+        LibraryStore.onMain { self.items.insert(done, at: 0) }
         if let src = source(item) { updateThumb(item, image: src) }
         return item
     }
 
     func save(_ item: LibraryItem) {
         guard let data = try? JSONEncoder().encode(item) else { return }
-        try? data.write(to: dir(item.id).appendingPathComponent("item.json"))
-        if let i = items.firstIndex(where: { $0.id == item.id }) { items[i] = item }
+        // atomar: wird die App mittendrin beendet, bleibt die alte Datei heil
+        try? data.write(to: dir(item.id).appendingPathComponent("item.json"), options: .atomic)
+        LibraryStore.onMain { if let i = self.items.firstIndex(where: { $0.id == item.id }) { self.items[i] = item } }
     }
 
     func update(_ item: LibraryItem, thumb: CGImage?) {
@@ -133,6 +167,30 @@ final class LibraryStore: ObservableObject {
         return CIImage(contentsOf: url)?.properties ?? [:]
     }
 
+    /// Fertiges Bild als JPEG mit den Aufnahmedaten des Originals (Kamera, Zeit, Belichtung, Ort)
+    func encode(_ cg: CGImage, for item: LibraryItem, quality: Double = 0.95) -> Data? {
+        let src = properties(item)
+        var meta: [String: Any] = [kCGImageDestinationLossyCompressionQuality as String: quality,
+                                   kCGImagePropertyOrientation as String: 1]
+        if var exif = src[kCGImagePropertyExifDictionary as String] as? [String: Any] {
+            exif[kCGImagePropertyExifPixelXDimension as String] = cg.width
+            exif[kCGImagePropertyExifPixelYDimension as String] = cg.height
+            exif["MakerNote"] = nil
+            meta[kCGImagePropertyExifDictionary as String] = exif
+        }
+        var tiff = src[kCGImagePropertyTIFFDictionary as String] as? [String: Any] ?? [:]
+        tiff[kCGImagePropertyTIFFOrientation as String] = 1
+        tiff[kCGImagePropertyTIFFSoftware as String] = "LarpCam"
+        meta[kCGImagePropertyTIFFDictionary as String] = tiff
+        for k in [kCGImagePropertyGPSDictionary, kCGImagePropertyIPTCDictionary] {
+            if let d = src[k as String] { meta[k as String] = d }
+        }
+        let out = NSMutableData()
+        guard let dest = CGImageDestinationCreateWithData(out, "public.jpeg" as CFString, 1, nil) else { return nil }
+        CGImageDestinationAddImage(dest, cg, meta as CFDictionary)
+        return CGImageDestinationFinalize(dest) ? out as Data : nil
+    }
+
     /// Fertigen Clip in die Bibliothek verschieben, Vorschaubild aus dem ersten Drittel
     @discardableResult
     func addVideo(_ url: URL, mode: String, duration: Double) -> LibraryItem {
@@ -153,7 +211,7 @@ final class LibraryStore: ObservableObject {
         gen.maximumSize = CGSize(width: 600, height: 600)
         gen.generateCGImageAsynchronously(for: CMTime(seconds: min(1, duration / 3), preferredTimescale: 600)) { cg, _, _ in
             guard let cg else { return }
-            DispatchQueue.main.async { self.setThumb(item.id, UIImage(cgImage: cg)) }
+            self.setThumb(item.id, UIImage(cgImage: cg))
         }
         return item
     }
@@ -166,15 +224,17 @@ final class LibraryStore: ObservableObject {
             let small = Composer.downscaled(Composer.origin(image), maxSide: 600)
             let out = Develop.geometry(small, p)
             guard let cg = Composer.ctx.createCGImage(out, from: out.extent) else { return }
-            DispatchQueue.main.async { self.setThumb(item.id, UIImage(cgImage: cg)) }
+            self.setThumb(item.id, UIImage(cgImage: cg))
         }
     }
 
     private func setThumb(_ id: UUID, _ img: UIImage) {
-        let small = img.preparingThumbnail(of: CGSize(width: 400, height: 400 * img.size.height / max(1, img.size.width))) ?? img
-        thumbs[id] = small
-        if let data = small.jpegData(compressionQuality: 0.8) {
-            try? data.write(to: dir(id).appendingPathComponent("thumb.jpg"))
+        thumbQ.async {
+            let small = img.preparingThumbnail(of: CGSize(width: 400, height: 400 * img.size.height / max(1, img.size.width))) ?? img
+            DispatchQueue.main.async { self.thumbs[id] = small }
+            if let data = small.jpegData(compressionQuality: 0.8) {
+                try? data.write(to: self.dir(id).appendingPathComponent("thumb.jpg"), options: .atomic)
+            }
         }
     }
 }

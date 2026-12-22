@@ -3,7 +3,7 @@ import CoreImage
 import SwiftUI
 
 /// Muss zu OverlayUniforms in Shaders.metal passen
-struct OverlayUniforms {
+struct OverlayUniforms: Equatable {
     var crop = SIMD4<Float>(0, 0, 1, 1)
     var subject = SIMD2<Float>(0.5, 0.5)
     var target = SIMD2<Float>(0.5, 0.5)
@@ -14,7 +14,7 @@ struct OverlayUniforms {
     var level: Float = 0
     var aligned: Float = 0
     var grid: Float = 0
-    var pad: Float = 0
+    var turn: Float = 0
 }
 
 /// Sucher auf der GPU: Kamerabild + 3D-LUT über Core Image auf Metal,
@@ -30,16 +30,25 @@ final class ViewfinderRenderer: NSObject, MTKViewDelegate {
     private var lut: CIFilter?
 
     var uniforms = OverlayUniforms()
+    /// Schwenk seit der letzten Bildanalyse (Bewegungssensor), Anteil der Bildbreite und -höhe
+    var motionOffset = SIMD2<Float>(0, 0)
+    private var shownCrop: SIMD4<Float>?
+    private var lastDraw = CACurrentMediaTime()
+    // Nur zeichnen, wenn es etwas Neues gibt: die Kamera liefert 30 Bilder, der Bildschirm fragt 60-mal
+    private var frameCount = 0
+    private var drawnFrame = -1
+    private var drawnUniforms = OverlayUniforms()
+    private var stale = true
     // Profi-Anzeigen, nur im Sucher
-    var peaking = false
-    var peakColor = CIColor(red: 1, green: 0.84, blue: 0.04)
-    var zebra = false
-    var zebraLevel: Double = 0.95
-    var falseColor = false
+    var peaking = false { didSet { if peaking != oldValue { stale = true } } }
+    var peakColor = CIColor(red: 1, green: 0.84, blue: 0.04) { didSet { if peakColor != oldValue { stale = true } } }
+    var zebra = false { didSet { if zebra != oldValue { stale = true } } }
+    var zebraLevel: Double = 0.95 { didSet { if zebraLevel != oldValue { stale = true } } }
+    var falseColor = false { didSet { if falseColor != oldValue { stale = true } } }
     /// Ersetzt das Live-Bild, z. B. während einer Langzeitbelichtung
     var overrideImage: CIImage? {
         get { lock.lock(); defer { lock.unlock() }; return _override }
-        set { lock.lock(); _override = newValue; lock.unlock() }
+        set { lock.lock(); _override = newValue; frameCount += 1; lock.unlock() }
     }
     private var _override: CIImage?
     private lazy var falseCube: CIFilter? = ViewfinderRenderer.makeFalseColor()
@@ -54,6 +63,7 @@ final class ViewfinderRenderer: NSObject, MTKViewDelegate {
     }
 
     private func refreshLUT() {
+        stale = true
         lut = lutID.flatMap { LUTStore.shared.filter($0) } ?? look.filter()
     }
 
@@ -82,14 +92,36 @@ final class ViewfinderRenderer: NSObject, MTKViewDelegate {
         super.init()
     }
 
+    /// Neue Ansicht: beim nächsten Takt auf jeden Fall zeichnen
+    func reset() { stale = true }
+
     /// Wird vom Video-Thread mit jedem Frame aufgerufen
     func push(_ image: CIImage) {
         lock.lock()
         frame = image
+        frameCount += 1
         lock.unlock()
     }
 
-    func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
+    func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) { stale = true }
+
+    /// Rahmen für diesen Bildschirm-Takt: Ziel aus der Analyse (etwa 12-mal pro Sekunde) plus Schwenk seitdem
+    /// aus dem Bewegungssensor, weich angenähert. So klebt er flüssig am Motiv statt zu springen.
+    private func animate(_ u: inout OverlayUniforms) {
+        let now = CACurrentMediaTime()
+        let dt = min(0.1, now - lastDraw)
+        lastDraw = now
+        guard u.hasPlan > 0.5 else { shownCrop = nil; return }
+        let goal = u.crop + SIMD4<Float>(motionOffset.x, motionOffset.y, 0, 0)
+        if let s = shownCrop {
+            let d = goal - s
+            let far = max(abs(d.x), abs(d.y), abs(d.z), abs(d.w))
+            shownCrop = far < 0.0004 ? goal : s + d * Float(1 - exp(-dt / 0.045))
+        } else {
+            shownCrop = goal
+        }
+        u.crop = shownCrop!
+    }
 
     /// Fokus-Peaking, Zebra und Falschfarben
     private func assists(_ input: CIImage) -> CIImage {
@@ -143,12 +175,21 @@ final class ViewfinderRenderer: NSObject, MTKViewDelegate {
     }
 
     func draw(in view: MTKView) {
-        guard let drawable = view.currentDrawable, let cb = queue.makeCommandBuffer() else { return }
         let size = view.drawableSize
         lock.lock()
         let live = frame
         let over = _override
+        let count = frameCount
         lock.unlock()
+        var u = uniforms
+        animate(&u)
+        u.size = SIMD2<Float>(Float(size.width), Float(size.height))
+        u.scale = Float(view.contentScaleFactor)
+        guard stale || count != drawnFrame || u != drawnUniforms else { return }
+        guard let drawable = view.currentDrawable, let cb = queue.makeCommandBuffer() else { return }
+        stale = false
+        drawnFrame = count
+        drawnUniforms = u
         let current = over ?? live
 
         if var img = current {
@@ -174,9 +215,6 @@ final class ViewfinderRenderer: NSObject, MTKViewDelegate {
         pass.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 1)
         pass.colorAttachments[0].storeAction = .store
         if let enc = cb.makeRenderCommandEncoder(descriptor: pass) {
-            var u = uniforms
-            u.size = SIMD2<Float>(Float(size.width), Float(size.height))
-            u.scale = Float(view.contentScaleFactor)
             enc.setRenderPipelineState(pipeline)
             enc.setFragmentBytes(&u, length: MemoryLayout<OverlayUniforms>.stride, index: 0)
             enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
@@ -190,7 +228,6 @@ final class ViewfinderRenderer: NSObject, MTKViewDelegate {
 struct MetalViewfinder: UIViewRepresentable {
     let renderer: ViewfinderRenderer
     let plan: Plan?
-    let roll: Double
     let showLevel: Bool
     let look: FilmLook
     let lutID: String?
@@ -210,6 +247,7 @@ struct MetalViewfinder: UIViewRepresentable {
         v.preferredFramesPerSecond = 60
         v.clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 1)
         v.delegate = renderer
+        renderer.reset()
         v.isUserInteractionEnabled = false
         return v
     }
@@ -224,7 +262,6 @@ struct MetalViewfinder: UIViewRepresentable {
         } else {
             u.hasPlan = 0
         }
-        u.roll = Float(roll)
         u.level = showLevel ? 1 : 0
         u.aligned = aligned ? 1 : 0
         u.grid = Float(grid)

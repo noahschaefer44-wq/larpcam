@@ -36,9 +36,19 @@ final class CameraModel: NSObject, ObservableObject {
     @Published var poseResult: PoseMatcher.Result?
     @Published var advice = ExposureAdvice()
     @Published var liveScore: Float?
-    @Published var roll: Double = 0
-    @Published var pitch: Double = 0
-    @Published var flat = false
+    // Der Bewegungssensor meldet 60-mal pro Sekunde. Diese Werte lösen bewusst kein Neuzeichnen aus;
+    // die Oberfläche bekommt nur die Zustände darunter, wenn sie wirklich wechseln.
+    private(set) var roll: Double = 0
+    private(set) var pitch: Double = 0
+    private(set) var flat = false
+    /// Aufrecht genug, dass eine Wasserwaage Sinn ergibt
+    @Published private(set) var upright = true
+    /// Schief gehalten
+    @Published private(set) var tilted = false
+    /// Kamera kippt nach oben (1) oder unten (−1), stürzende Linien
+    @Published private(set) var pitchCue = 0
+    /// Vierteldrehung des iPhones: 0 hochkant, −1 und +1 quer
+    @Published private(set) var held = 0
     @Published var aligned = false
     @Published var denied = false
     @Published var look: FilmLook = .natural
@@ -63,6 +73,7 @@ final class CameraModel: NSObject, ObservableObject {
     // Motiv-Modi und Profi-Werkzeuge
     @Published var suggested: Mode?
     @Published var downAngle: Double = 0
+    private var downSmooth: Double = 0
     @Published var foodTarget: Double = 90
     @Published var tripod = false
     @Published var trailsMax = true
@@ -98,6 +109,25 @@ final class CameraModel: NSObject, ObservableObject {
     /// nur auf analysisQ: Rahmen, die der Scan nicht noch einmal vorschlagen soll
     private var avoidFrames: [CGRect] = []
     private var autoShotNow = false
+    /// Nach der Aufnahme auf diesen Zoom zurück
+    private var zoomAfterShot: CGFloat?
+    /// Dreht Fotos in die Richtung, in der das iPhone gehalten wird
+    private var rotation: AVCaptureDevice.RotationCoordinator?
+    /// Ausrichtung der nächsten Aufnahme, nur auf sessionQ
+    private var shotAngle: CGFloat = 90
+    // Bewegungssensor-Stand der letzten Analyse, damit der Rahmen dazwischen flüssig weiterläuft (Hauptthread)
+    private var planGyro = CGPoint.zero
+    private var planGain = CGPoint.zero
+    private var gyroSeen = (x: 0, y: 0)           // analysisQ: wie oft der Faktor je Achse gelernt wurde
+    private var heldSensor = 0                    // geschützt durch gyroLock
+    private var scanTurn = 0                      // analysisQ
+    /// Motive und GAIC-Merkmale der früheren Scan-Bilder, schon während des Sammelns gerechnet (nur scanQ)
+    private var earlySubjects: [[SceneInfo]] = []
+    private var earlyFeatures: GAIC.Features?
+    /// Histogramm nur rechnen, wenn es jemand sieht
+    var wantsHistogram = false
+    private var captureRun = 0
+    private var watching = false
     // Bewegungssensor für die Rahmenverfolgung
     fileprivate let gyroLock = NSLock()
     fileprivate var gyroAcc = CGPoint.zero
@@ -120,7 +150,6 @@ final class CameraModel: NSObject, ObservableObject {
     @Published var videoTip: String?
     @Published var activeQuality = VideoQuality.from("2160p60")
     @Published var storageMinutes: Int?
-    @Published var cinemaBlur = 0.6
     @Published var lastClip: LibraryItem?
     @Published var lastClipOpen: LibraryItem?
     @Published var cloneCount = 0
@@ -162,8 +191,6 @@ final class CameraModel: NSObject, ObservableObject {
     private var recordStart = Date()
     private var frameAspect: CGFloat = 3.0 / 4.0
     private var photoAspect: AspectRatio = .r3x4
-    private var lastCinema = 0.0                  // analysisQ
-    private var cinemaFocus: CGPoint?             // analysisQ
     private var tipSince = 0.0
     private var lastPitch = 0.0
     private var lastSpeed = 0.0
@@ -175,7 +202,8 @@ final class CameraModel: NSObject, ObservableObject {
     private var sceneTimer: Timer?
     private let sessionQ = DispatchQueue(label: "larpcam.session", qos: .userInitiated)
     private let videoQ = DispatchQueue(label: "larpcam.video", qos: .userInteractive)
-    private let analysisQ = DispatchQueue(label: "larpcam.analysis", qos: .utility)
+    // Nicht .utility: das iPhone würde die Verfolgung sonst auf die langsamen Kerne legen
+    private let analysisQ = DispatchQueue(label: "larpcam.analysis", qos: .userInitiated)
     private let motion = CMMotionManager()
     private var device: AVCaptureDevice?
     private var input: AVCaptureDeviceInput?
@@ -280,11 +308,13 @@ final class CameraModel: NSObject, ObservableObject {
 
     /// Kamera anhalten, solange Editor oder Bibliothek offen sind: spart Akku und Wärme
     func pause() {
+        motion.stopDeviceMotionUpdates()
         sessionQ.async { if self.session.isRunning { self.session.stopRunning() } }
     }
 
     func resume() {
         guard !denied else { return }
+        startMotion()
         sessionQ.async { if self.configured && !self.session.isRunning { self.session.startRunning() } }
     }
 
@@ -328,7 +358,22 @@ final class CameraModel: NSObject, ObservableObject {
         motion.stopDeviceMotionUpdates()
     }
 
+    /// Nach einem Absturz des Kameradienstes (kommt bei Hitze oder Anrufen vor) selbst wieder anlaufen
+    private func watchSession() {
+        guard !watching else { return }
+        watching = true
+        NotificationCenter.default.addObserver(forName: AVCaptureSession.runtimeErrorNotification, object: session, queue: nil) { [weak self] n in
+            guard let self else { return }
+            DevLog.shared.log("kamera", "Fehler: \(n.userInfo?[AVCaptureSessionErrorKey] ?? "unbekannt"), Neustart")
+            self.sessionQ.asyncAfter(deadline: .now() + 0.5) {
+                if self.configured && !self.session.isRunning { self.session.startRunning() }
+            }
+            DispatchQueue.main.async { self.busyCapture = false }
+        }
+    }
+
     private func configure() {
+        DispatchQueue.main.async { self.watchSession() }
         sessionQ.async {
             if !self.configured {
                 self.session.beginConfiguration()
@@ -363,7 +408,9 @@ final class CameraModel: NSObject, ObservableObject {
 
     private func orientConnections() {
         for c in [videoOut.connection(with: .video), photoOut.connection(with: .video)].compactMap({ $0 }) {
-            if c.isVideoRotationAngleSupported(90) { c.videoRotationAngle = 90 }
+            // Der Sucher bleibt hochkant, das Foto dreht mit
+            let angle = c === photoOut.connection(with: .video) ? shotAngle : 90
+            if c.isVideoRotationAngleSupported(angle) { c.videoRotationAngle = angle }
             if c.isVideoMirroringSupported {
                 c.automaticallyAdjustsVideoMirroring = false
                 c.isVideoMirrored = device?.position == .front
@@ -395,6 +442,7 @@ final class CameraModel: NSObject, ObservableObject {
         photoOut.isAppleProRAWEnabled = proraw && raw
         let isFront = d.position == .front
         DispatchQueue.main.async {
+            self.rotation = AVCaptureDevice.RotationCoordinator(device: d, previewLayer: nil)
             self.lenses = list
             self.zoom = 1
             self.front = isFront
@@ -441,16 +489,26 @@ final class CameraModel: NSObject, ObservableObject {
     }
 
     private func startMotion() {
-        guard motion.isDeviceMotionAvailable else { return }
+        guard motion.isDeviceMotionAvailable, !motion.isDeviceMotionActive else { return }
         motion.deviceMotionUpdateInterval = 1.0 / 60
         motion.startDeviceMotionUpdates(to: .main) { [weak self] m, _ in
             guard let self, let m else { return }
             let g = m.gravity
             self.flat = abs(g.z) > 0.8
             let r = atan2(g.x, -g.y) * 180 / .pi
-            let p = atan2(g.z, -g.y) * 180 / .pi
-            self.roll += (r - self.roll) * 0.25
+            let p = asin(max(-1, min(1, g.z))) * 180 / .pi
+            // Halterichtung: erst wechseln, wenn das iPhone deutlich gedreht ist; flach gehalten bleibt die letzte
+            if !self.flat, abs(r) < 135, abs(r - Double(self.held) * 90) > 60 {
+                let q = Int((r / 90).rounded())
+                self.held = q
+                self.roll = r - Double(q) * 90
+                self.gyroLock.lock(); self.heldSensor = q; self.gyroLock.unlock()
+                if !self.videoRecording { self.fx.bars = q != 0 && self.mode == .cinema }
+            }
+            // Neigung gegen die nächste Lage: quer gehalten ist auch gerade
+            self.roll += (r - Double(self.held) * 90 - self.roll) * 0.25
             self.pitch += (p - self.pitch) * 0.25
+            self.publishAttitude()
             let rate = m.rotationRate
             let speed = sqrt(rate.x * rate.x + rate.y * rate.y + rate.z * rate.z)
             // Drehung sammeln, damit der Rahmen beim Schwenken vorausläuft
@@ -460,10 +518,32 @@ final class CameraModel: NSObject, ObservableObject {
             self.gyroTotal.x += rate.y / 60
             self.gyroTotal.y += rate.x / 60
             self.gyroLock.unlock()
+            if let rend = self.renderer {
+                self.gyroLock.lock(); let total = self.gyroTotal; self.gyroLock.unlock()
+                if self.guide == .guiding {
+                    let dx = max(-0.15, min(0.15, (total.x - self.planGyro.x) * self.planGain.x))
+                    let dy = max(-0.15, min(0.15, (total.y - self.planGyro.y) * self.planGain.y))
+                    rend.motionOffset = SIMD2<Float>(Float(dx), Float(dy))
+                } else {
+                    rend.motionOffset = SIMD2<Float>(0, 0)
+                }
+            }
             self.motionTick(speed: speed)
             self.updateAligned()
             self.modeMotion(gravity: g, speed: speed)
         }
+    }
+
+    /// Wasserwaage direkt an den Sucher, an die Oberfläche nur Zustandswechsel
+    private func publishAttitude() {
+        renderer?.uniforms.roll = Float((roll * 10).rounded() / 10)
+        renderer?.uniforms.turn = Float(held)
+        let up = !flat && abs(pitch) < (upright ? 37 : 33)
+        if up != upright { upright = up }
+        let t = up && abs(roll) > (tilted ? 1.2 : 1.6)
+        if t != tilted { tilted = t }
+        let cue = up && abs(pitch) > (pitchCue == 0 ? 6.5 : 5.5) && abs(pitch) < 25 ? (pitch > 0 ? 1 : -1) : 0
+        if cue != pitchCue { pitchCue = cue }
     }
 
     // MARK: Eigener Rahmen
@@ -498,7 +578,17 @@ final class CameraModel: NSObject, ObservableObject {
         }
         if let z = zoomBeforeGuide {
             zoomBeforeGuide = nil
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { self.selectLens(z) }
+            // Erst wenn das Foto (oder die ganze Serie) im Kasten ist, sonst zoomt es mitten in der Belichtung
+            zoomAfterShot = z
+        }
+    }
+
+    /// Alle Bilder sind aufgenommen: zurück zur ganzen Szene
+    private func restoreZoom() {
+        DispatchQueue.main.async {
+            guard let z = self.zoomAfterShot else { return }
+            self.zoomAfterShot = nil
+            self.selectLens(z)
         }
     }
 
@@ -515,7 +605,6 @@ final class CameraModel: NSObject, ObservableObject {
         analysisQ.async { self.scanRequested = true; self.guideState = .scanning; self.scanStarted = CACurrentMediaTime(); self.avoidFrames = recent }
         DevLog.shared.log("scan", "gestartet")
         ScanAdvisor.prewarm()
-        GAIC.shared.warmUp()
     }
 
     /// Anzeige: Kreis in der Bildmitte, Pfeil zur Mitte des Rahmens
@@ -732,14 +821,25 @@ final class CameraModel: NSObject, ObservableObject {
         busyCapture = true
         let flashSetting = flash
         let useRaw = raw
+        // Quer gehalten entsteht ein Querformat. Streifen, Klone und Doppelbelichtung brauchen gleiche Lage: hochkant.
+        let fixedUp = [.booth, .clone, .double].contains(mode)
+        var angle = fixedUp ? 90 : (rotation?.videoRotationAngleForHorizonLevelCapture ?? 90)
+        if angle == 270 { angle = 90 }
+        let wide = angle != 90
+        captureRun += 1
+        let run = captureRun
+        // Kommt die Kamera nie zurück (Anruf, Absturz des Kameradienstes), Auslöser wieder freigeben
+        DispatchQueue.main.asyncAfter(deadline: .now() + 25) {
+            if self.busyCapture && self.captureRun == run { self.busyCapture = false; self.showToast("Aufnahme abgebrochen, nochmal versuchen") }
+        }
         var params = EditParams()
         params.aspect = aspect
         params.apply(look)
         params.lut = lut
-        if !flat, abs(pitch) >= 1.5, abs(pitch) <= 20, !front { params.keystone = pitch }
+        if !flat, !wide, abs(pitch) >= 1.5, abs(pitch) <= 20, !front { params.keystone = pitch }
         // Scan speichern: Rahmen als Zuschnitt übernehmen, wenn er kleiner als das Bild ist
         if settings.saveScan, mode.guided, !aligned, let c = plan?.crop, c.width < 0.92 || c.height < 0.92 {
-            params.crop = c
+            params.crop = wide ? Held.toUpright(c, held) : c
         }
         params.aiLook = aiLook
         // Geschmack lernen: Rahmen angesteuert und ausgelöst = Rahmen war gut; vorher selbst ausgelöst = lieber so
@@ -785,6 +885,7 @@ final class CameraModel: NSObject, ObservableObject {
         let longTripod = night && tripod
         let steps = bracket
         sessionQ.async {
+            self.shotAngle = angle
             self.rawData = nil
             self.processedData = nil
             self.shots = []
@@ -802,7 +903,8 @@ final class CameraModel: NSObject, ObservableObject {
                 self.burstTarget = burst
                 for i in 0..<burst {
                     self.sessionQ.asyncAfter(deadline: .now() + Double(i) * 0.22) {
-                        self.shoot(raw: useRaw && burst == 1 && k == .normal, flash: flashMode, quality: night)
+                        // Einzelfotos in höchster Qualität (Deep Fusion, Nachtmodus), Serien schnell
+                        self.shoot(raw: useRaw && burst == 1 && k == .normal, flash: flashMode, quality: night || (burst == 1 && k == .normal))
                     }
                 }
             }
@@ -849,14 +951,27 @@ final class CameraModel: NSObject, ObservableObject {
 
         let image = CIImage(cvPixelBuffer: pb)
         let visImage = Composer.crop(image, vis)
+        // Kleine Fassung einmal rechnen und für alle Erkennungen dieses Bildes verwenden
+        lazy var small512 = Composer.fixed(visImage, maxSide: 512)
+        gyroLock.lock(); let turn = heldSensor; gyroLock.unlock()
 
         // 1 Scan: einmal das beste Bild suchen und festhalten
         if scanRequested {
             // Über gut eine Sekunde sammeln, nur ruhige Bilder zählen
             if now - lastScanFrame > 0.15 {
                 lastScanFrame = now
-                scanFrames.append(Composer.downscaled(visImage, maxSide: 512))
+                if scanFrames.isEmpty { scanTurn = turn; scanQ.async { self.earlySubjects = []; self.earlyFeatures = nil } }
+                let f = Held.upright(small512, scanTurn)
+                scanFrames.append(f)
                 gyroLock.lock(); scanGyro = gyroTotal; gyroLock.unlock()
+                // Schon beim Sammeln rechnen: nach dem letzten Bild bleibt nur noch die genaue Erkennung
+                let nr = scanFrames.count
+                if nr < 4 {
+                    scanQ.async {
+                        self.earlySubjects.append(SceneAnalyzer.subjects(f, precise: false))
+                        if nr == 3 && ProcessInfo.processInfo.thermalState.rawValue < 2 { self.earlyFeatures = GAIC.shared.features(f) }
+                    }
+                }
             }
             if scanFrames.count >= 4 {
                 scanRequested = false
@@ -864,24 +979,27 @@ final class CameraModel: NSObject, ObservableObject {
                 scanFrames = []
                 let near = lastLostFrame
                 lastLostFrame = nil
-                let g0 = scanGyro
+                let g0 = scanGyro, st = scanTurn
                 // Rechnen auf eigener Warteschlange: Sucher und Live-Analyse laufen weiter
-                scanQ.async { self.runScan(frames, near: near, gyroAtFrame: g0) }
+                scanQ.async { self.runScan(frames, near: near.map { Held.toUpright($0, st) }, gyroAtFrame: g0, turn: st) }
             }
         }
 
         // 2 Rahmen verfolgen, ohne neu zu wählen
         var state = guideState
         // Bewegungssensor: Verschiebung seit dem letzten Bild vorhersagen
-        gyroLock.lock(); let g = gyroAcc; gyroAcc = .zero; gyroLock.unlock()
+        gyroLock.lock(); let g = gyroAcc; gyroAcc = .zero; let gyroHere = gyroTotal; gyroLock.unlock()
         var pred = CGPoint.zero
         var unit = CGPoint.zero
+        var gain = CGPoint.zero
         if let d = device {
             let f = Double(d.activeFormat.videoFieldOfView) * .pi / 180
             let z = Double(max(1, d.videoZoomFactor))
             let fovH = f / z, fovW = 2 * atan(tan(f / 2) * 0.75) / z
             unit = CGPoint(x: Double(g.x) / fovW, y: Double(g.y) / fovH)
             pred = CGPoint(x: unit.x * gyroK.x, y: unit.y * gyroK.y)
+            // Zwischen zwei Analysen nur vorauslaufen, wenn der Faktor für diese Achse gelernt ist
+            gain = CGPoint(x: gyroSeen.x > 4 ? gyroK.x / fovW : 0, y: gyroSeen.y > 4 ? gyroK.y / fovH : 0)
         }
         if state == .guiding, frameRect != nil {
             if let fr = frameRect, abs(pred.x) + abs(pred.y) > 0.002 {
@@ -893,8 +1011,8 @@ final class CameraModel: NSObject, ObservableObject {
                 let mid = CGPoint(x: toVis(tb).midX, y: toVis(tb).midY)
                 if let last = lastTrackMid {
                     let obs = CGPoint(x: mid.x - last.x, y: mid.y - last.y)
-                    if abs(unit.x) > 0.01 { gyroK.x = max(-3, min(3, gyroK.x + 0.15 * (obs.x / unit.x - gyroK.x))) }
-                    if abs(unit.y) > 0.01 { gyroK.y = max(-3, min(3, gyroK.y + 0.15 * (obs.y / unit.y - gyroK.y))) }
+                    if abs(unit.x) > 0.01 { gyroK.x = max(-3, min(3, gyroK.x + 0.15 * (obs.x / unit.x - gyroK.x))); gyroSeen.x += 1 }
+                    if abs(unit.y) > 0.01 { gyroK.y = max(-3, min(3, gyroK.y + 0.15 * (obs.y / unit.y - gyroK.y))); gyroSeen.y += 1 }
                 }
                 lastTrackMid = mid
                 // Rahmen klebt am Motiv: Motivbox vom Tracker, Rahmen mit festem Versatz daran
@@ -941,7 +1059,18 @@ final class CameraModel: NSObject, ObservableObject {
         let every = thermal == .serious || thermal == .critical ? 1.0 : (currentPose != nil || dollyFlag || isRecordingFlag ? 0.15 : 0.4)
         if now - lastPoseScan > every {
             lastPoseScan = now
-            scene = SceneAnalyzer.analyze(Composer.downscaled(visImage, maxSide: 480), pose: currentPose != nil)
+            if currentPose == nil && turn != 0 {
+                // Quer gehalten: aufrecht erkennen (liegende Gesichter findet Vision schlecht), Ergebnis zurückdrehen
+                scene = SceneAnalyzer.analyze(Held.upright(small512, turn), pose: false, live: true).map { s in
+                    var o = s
+                    o.box = Held.toFinder(s.box, turn)
+                    let p = Held.toFinder(CGRect(x: s.point.x, y: s.point.y, width: 0, height: 0), turn)
+                    o.point = CGPoint(x: p.minX, y: p.minY)
+                    return o
+                }
+            } else {
+                scene = SceneAnalyzer.analyze(small512, pose: currentPose != nil, live: true)
+            }
         }
 
         var smoothed: Plan?
@@ -966,13 +1095,13 @@ final class CameraModel: NSObject, ObservableObject {
         guideState = state
 
         let adv = ExposureMeter.measure(pb, subject: scene.map { toFull($0.box) })
-        modeAnalyze(visImage, now: now, faceInShadow: scene?.kind == .face && adv.backlit)
+        modeAnalyze(visImage, small: { small512 }, now: now, faceInShadow: scene?.kind == .face && adv.backlit)
         videoAnalyze(image, now: now, subject: scene.map { toFull($0.box) }, exposure: adv)
         let personBox = scene.flatMap { $0.kind == .object ? nil : $0.box }
         // Augen prüfen, nur wenn gleich ausgelöst werden könnte
         var eyes: Bool?
         if personBox != nil, guideState == .reached || currentPose != nil, settings.autoCapture {
-            eyes = CameraModel.eyesOpen(Composer.downscaled(visImage, maxSide: 640))
+            eyes = CameraModel.eyesOpen(Held.upright(small512, turn))
         }
         let ar = visAspect
         let poseRes = currentPose.flatMap { p in scene.flatMap { PoseMatcher.match(p, live: $0.named, aspect: ar) } }
@@ -995,6 +1124,8 @@ final class CameraModel: NSObject, ObservableObject {
         DevLog.shared.setLive(guide: "\(state)")
         DispatchQueue.main.async {
             self.earnedMain = earnedNow
+            self.planGyro = gyroHere
+            self.planGain = gain
             if self.guide != .scanning || state == .weak || state == .guiding || state == .reached {
                 if state != self.guide {
                     // Ziel erreicht: kurz vibrieren, Fokus und Belichtung aufs Motiv in der Mitte
@@ -1005,12 +1136,13 @@ final class CameraModel: NSObject, ObservableObject {
                     self.guide = state
                 }
             }
-            self.plan = smoothed
+            if self.plan != smoothed { self.plan = smoothed }
             if self.userFrame != nil {
                 if let f = currentFrame { self.userFrame = f } else if state != .guiding { self.userFrame = nil }
             }
-            self.personBox = personBox
-            if let eyes { self.eyesOpen = eyes } else if personBox == nil { self.eyesOpen = true }
+            if self.personBox != personBox { self.personBox = personBox }
+            let open = eyes ?? (personBox == nil ? true : self.eyesOpen)
+            if self.eyesOpen != open { self.eyesOpen = open }
             if self.mode == .pose {
                 self.poseResult = poseRes
                 self.ghost = ghostOut
@@ -1021,16 +1153,19 @@ final class CameraModel: NSObject, ObservableObject {
             }
             if adv != self.advice { self.advice = adv }
             if let d, !self.manual {
-                self.iso = d.iso
-                self.shutter = d.exposureDuration.seconds
+                // kleinste Schwankungen der Automatik nicht jedes Mal neu zeichnen
+                let i = d.iso, t = d.exposureDuration.seconds
+                if abs(i - self.iso) > max(1, self.iso * 0.03) { self.iso = i }
+                if abs(t - self.shutter) > self.shutter * 0.05 { self.shutter = t }
             }
             self.autoZoomIfCentered()
             self.updateAligned()
         }
 
-        // Live-Bildwertung etwa einmal pro Sekunde
-        if !scoring, now - lastScore > 1 {
-            let small = Composer.downscaled(visImage, maxSide: 512)
+        // Live-Bildwertung: drei Modelle, also nur, solange der Wert auch angezeigt wird, und bei Hitze selten
+        let showsScore = state != .guiding && state != .scanning && !isRecordingFlag && currentPose == nil
+        if !scoring, showsScore || DevLog.enabled, now - lastScore > (thermal == .nominal ? 1.2 : 4) {
+            let small = small512
             if let cg = Composer.ctx.createCGImage(small, from: small.extent) {
                 lastScore = now
                 scoring = true
@@ -1038,7 +1173,7 @@ final class CameraModel: NSObject, ObservableObject {
                     let t0 = CACurrentMediaTime()
                     let r = await Aesthetics.evaluate(cg)
                     DevLog.shared.setLive(scoreMS: (CACurrentMediaTime() - t0) * 1000)
-                    await MainActor.run { self.liveScore = r?.score }
+                    await MainActor.run { if self.liveScore != r?.score { self.liveScore = r?.score } }
                     self.analysisQ.async { self.scoring = false }
                 }
             }
@@ -1047,21 +1182,36 @@ final class CameraModel: NSObject, ObservableObject {
 
     /// Wie bei Framed: alle Motive finden, für jedes die besten Ausschnitte bilden,
     /// von der KI bewerten lassen und das beste als festen Rahmen setzen
-    private func runScan(_ frames: [CIImage], near: CGRect?, gyroAtFrame: CGPoint) {
+    /// Rechnet im aufrechten Bild (`turn`: Halterichtung) und legt das Ergebnis am Ende zurück in den Sucher.
+    private func runScan(_ frames: [CIImage], near: CGRect?, gyroAtFrame: CGPoint, turn: Int) {
         guard let small = frames.last else { return }
         let tScan = CACurrentMediaTime()
         // Motive: genaue Erkennung (mit Vordergrund-Masken) nur auf dem letzten Bild,
         // die Bilder davor schnell, nur um zu prüfen, ob ein Motiv stabil an seinem Platz ist
-        let latest = SceneAnalyzer.subjects(small, precise: true)
-        let earlier = frames.dropLast().map { SceneAnalyzer.subjects($0, precise: false) }
+        // Drei Dinge gleichzeitig: Motive, Gesamtwertung, GAIC-Merkmale
+        let hot = ProcessInfo.processInfo.thermalState.rawValue >= 2
+        final class Parts: @unchecked Sendable { var latest: [SceneInfo] = []; var score: AestheticResult?; var features: GAIC.Features? }
+        let parts = Parts()
+        DispatchQueue.concurrentPerform(iterations: 3) { i in
+            switch i {
+            case 0: parts.latest = SceneAnalyzer.subjects(small, precise: true)
+            case 1:
+                if let cg = Composer.ctx.createCGImage(small, from: small.extent) { parts.score = Aesthetics.evaluateSync(cg) }
+            default: if GAIC.shared.available { parts.features = GAIC.shared.features(small) }
+            }
+        }
+        let latest = parts.latest
+        let earlier = earlySubjects
+        let features = [earlyFeatures, parts.features].compactMap { $0 }
+        earlySubjects = []
+        earlyFeatures = nil
         let stable = latest.filter { s in
             earlier.filter { other in other.contains { SceneAnalyzer.iou($0.box, s.box) > 0.3 } }.count >= 2
         }
         let subjects = stable.isEmpty ? latest : stable
         let tSubjects = CACurrentMediaTime()
-        let avoidNow = analysisQ.sync { avoidFrames }
-        guard let fullCG = Composer.ctx.createCGImage(small, from: small.extent) else { return }
-        let fullScore = Aesthetics.evaluateSync(fullCG)
+        let avoidNow = analysisQ.sync { avoidFrames }.map { Held.toUpright($0, turn) }
+        let fullScore = parts.score
 
         var devCands: [DevLog.ScanCandidate] = []
         var state: Guide
@@ -1076,18 +1226,18 @@ final class CameraModel: NSObject, ObservableObject {
 
         var brain = subjects.map { ScanBrain.Subject(box: $0.box, kind: $0.kind, name: nil) }
         // Wärme-Schutz: heißes iPhone rechnet weniger (ein Bild, keine Tiefe)
-        let hot = ProcessInfo.processInfo.thermalState.rawValue >= 2
-        if GAIC.shared.available, !tooWeak, !hot {
+        if GAIC.shared.available, !tooWeak, !hot, brain.count > 1 {
             ScanBrain.depth(&brain, in: small)
         }
         if hot { DevLog.shared.log("wärme", "iPhone heiß, Scan rechnet sparsam") }
-        if GAIC.shared.available, !tooWeak, let ranked = ScanBrain.rank(hot ? [small] : frames, subjects: brain, avoid: avoidNow) {
+        if GAIC.shared.available, !tooWeak, let ranked = ScanBrain.rank(small, features: features, subjects: brain, avoid: avoidNow) {
             // GAIC bewertet, Apple Intelligence wählt das Motiv und spricht, die Regeln entscheiden
             ScanBrain.name(&brain, in: small)
             let labels = AutoRecipe.classify(small).prefix(6).map { $0.0 }
             let style = HintStyle(rawValue: settings.hintStyle) ?? .reason
             let top = ranked.cands.max { $0.score < $1.score }
-            let ai = ScanAdvisor.ask(subjects: brain, labels: Array(labels), best: top, full: ranked.full, style: style, timeout: 0.7) { late in
+            let ai = ScanAdvisor.ask(subjects: brain, labels: Array(labels), best: top, full: ranked.full, style: style,
+                                      timeout: ScanBrain.contested(ranked) ? 0.7 : 0) { late in
                 // kam später: nur Hinweis und Stimmung nachreichen, der Rahmen bleibt
                 DispatchQueue.main.async {
                     guard self.guide == .guiding else { return }
@@ -1159,8 +1309,9 @@ final class CameraModel: NSObject, ObservableObject {
 
         DevLog.shared.log("scan", "Motive \(Int((tSubjects - tScan) * 1000)) ms, gesamt \(Int((CACurrentMediaTime() - tScan) * 1000)) ms nach dem Sammeln")
         analysisQ.async { [self] in
+        // Aus dem aufrechten Bild zurück in den Sucher
+        var frame = frame.map { Held.toFinder($0, turn) }, frameSubject = frameSubject.map { Held.toFinder($0, turn) }
         // Während gerechnet wurde, hat sich das iPhone bewegt: Rahmen und Motiv mitschieben
-        var frame = frame, frameSubject = frameSubject
         gyroLock.lock(); let gNow = gyroTotal; gyroLock.unlock()
         if let d = device {
             let f = Double(d.activeFormat.videoFieldOfView) * .pi / 180
@@ -1323,6 +1474,7 @@ extension CameraModel: AVCapturePhotoCaptureDelegate {
 
     func photoOutput(_ output: AVCapturePhotoOutput, didFinishCaptureFor resolvedSettings: AVCaptureResolvedPhotoSettings, error: Error?) {
         let k = kind
+        if k == .bracket || shots.count + 1 >= burstTarget { restoreZoom() }
         if k == .bracket {
             let datas = bracketDatas
             bracketDatas = []
@@ -1392,19 +1544,16 @@ extension CameraModel: AVCapturePhotoCaptureDelegate {
             if self.settings.alsoPhotos && k != .disposable, let photo = shot.processed ?? (shot.raw == nil ? original : nil) {
                 AutoEdit.saveToPhotos(photo, name: FileNamer.next(mode: self.mode.rawValue)) { _ in }
             }
+            let modeName = DispatchQueue.main.sync { self.mode.rawValue }
+            let item = self.library.add(original: stored, raw: keepRaw, processed: keepRaw ? shot.processed : nil, params: params, ext: ext,
+                                        mode: modeName, burstOf: all.count > 1 ? all.count : nil,
+                                        developAt: k == .disposable ? CameraModel.nextMorning() : nil)
             DispatchQueue.main.async {
-                var item = self.library.add(original: stored, raw: keepRaw,
-                                            processed: keepRaw ? shot.processed : nil, params: params, ext: ext)
-                if all.count > 1 { item.burstOf = all.count }
-                item.mode = self.mode.rawValue
                 if k == .disposable {
-                    item.developAt = CameraModel.nextMorning()
-                    item.analyzed = true
                     self.settings.disposableUsed += 1
                     let left = max(0, 27 - self.settings.disposableUsed)
                     self.toast = left > 0 ? "Noch \(left) Bilder. Entwicklung morgen ab 8 Uhr" : "Film voll. Entwicklung morgen ab 8 Uhr"
                 }
-                self.library.save(item)
                 self.busyCapture = false
                 if k != .disposable { self.job = item }
             }
@@ -1421,11 +1570,9 @@ extension CameraModel: AVCapturePhotoCaptureDelegate {
             }
             var params = meta.0
             params.info.date = meta.1
+            let modeName = DispatchQueue.main.sync { self.mode.rawValue }
+            let item = self.library.add(original: data, raw: false, processed: nil, params: params, ext: "jpg", note: label, mode: modeName)
             DispatchQueue.main.async {
-                var item = self.library.add(original: data, raw: false, processed: nil, params: params, ext: "jpg")
-                item.note = label
-                item.mode = self.mode.rawValue
-                self.library.save(item)
                 self.busyCapture = false
                 self.job = item
             }
@@ -1585,9 +1732,10 @@ extension CameraModel {
         switch mode {
         case .food:
             let a = asin(min(1, max(-1, -g.z))) * 180 / .pi
-            let wasOn = abs(downAngle - foodTarget) < 3
-            downAngle += (a - downAngle) * 0.3
-            let isOn = abs(downAngle - foodTarget) < 3
+            let wasOn = abs(downSmooth - foodTarget) < 3
+            downSmooth += (a - downSmooth) * 0.3
+            let isOn = abs(downSmooth - foodTarget) < 3
+            if abs(downSmooth - downAngle) >= 0.5 { downAngle = downSmooth }
             if isOn && !wasOn && settings.haptics { UIImpactFeedbackGenerator(style: .medium).impactOccurred() }
         case .night, .longExposure:
             // Stativ: kaum Drehung über anderthalb Sekunden
@@ -1613,15 +1761,14 @@ extension CameraModel {
 
     // Bildanalyse pro Modus (läuft auf analysisQ)
 
-    func modeAnalyze(_ vis: CIImage, now: Double, faceInShadow: Bool) {
+    func modeAnalyze(_ vis: CIImage, small smallImage: () -> CIImage, now: Double, faceInShadow: Bool) {
         let m = DispatchQueue.main.sync { self.mode }
         DispatchQueue.main.async { if self.faceDark != faceInShadow { self.faceDark = faceInShadow } }
 
         // Tier: Körper und Augen erkennen, Fokus auf die Augen
         if m == .pet, now - lastPet > 0.25 {
             lastPet = now
-            let small = Composer.downscaled(vis, maxSide: 512)
-            let handler = VNImageRequestHandler(ciImage: small, orientation: .up)
+            let handler = VNImageRequestHandler(ciImage: smallImage(), orientation: .up)
             let animals = VNRecognizeAnimalsRequest()
             let body = VNDetectAnimalBodyPoseRequest()
             try? handler.perform([animals, body])
@@ -1660,7 +1807,7 @@ extension CameraModel {
                                width: c.width * e.width, height: c.height * e.height).intersection(e)
                 if r.width > 32 && r.height > 32 { region = vis.cropped(to: r) }
             }
-            let crop = Composer.downscaled(region, maxSide: 360)
+            let crop = Composer.fixed(region, maxSide: 360)
             let sreq = VNClassifyImageRequest()
             try? VNImageRequestHandler(ciImage: crop, orientation: .up).perform([sreq])
             let name = SubjectNames.best(sreq.results ?? [])
@@ -1668,7 +1815,7 @@ extension CameraModel {
             DispatchQueue.main.async { if name != nil || self.plan == nil { self.subject = name } }
         }
         if (m == .auto || m == .pose), now - lastClassify < 0.01 {
-            let small = Composer.downscaled(vis, maxSide: 360)
+            let small = smallImage()
             let req = VNClassifyImageRequest()
             try? VNImageRequestHandler(ciImage: small, orientation: .up).perform([req])
             let labels = (req.results ?? []).filter { $0.confidence > 0.3 }.map(\.identifier)
@@ -1696,9 +1843,9 @@ extension CameraModel {
         }
 
         // RGB-Histogramm für die Profi-Anzeige
-        if now - lastHist > 0.3 {
+        if wantsHistogram || settings.videoHUD == "Profi", now - lastHist > 0.3 {
             lastHist = now
-            let small = Composer.downscaled(vis, maxSide: 256)
+            let small = smallImage()
             if let h = CIFilter(name: "CIAreaHistogram", parameters: [kCIInputImageKey: small, kCIInputExtentKey: CIVector(cgRect: small.extent),
                                                                     "inputCount": 64, "inputScale": 1]),
                let out = h.outputImage {
@@ -1862,13 +2009,8 @@ extension CameraModel {
         var params = EditParams()
         params.aspect = DispatchQueue.main.sync { self.aspect }
         params.info.date = Date()
-        DispatchQueue.main.async {
-            var item = self.library.add(original: data, raw: false, processed: nil, params: params, ext: "jpg")
-            item.note = label
-            item.mode = Mode.longExposure.rawValue
-            self.library.save(item)
-            self.job = item
-        }
+        let item = library.add(original: data, raw: false, processed: nil, params: params, ext: "jpg", note: label, mode: Mode.longExposure.rawValue)
+        DispatchQueue.main.async { self.job = item }
     }
 
     // Fotoautomat: vier Bilder mit Countdown, danach ein Streifen
@@ -1914,13 +2056,8 @@ extension CameraModel {
             params.freeAspect = true
             params.auto = false
             params.info.date = Date()
-            DispatchQueue.main.async {
-                var item = self.library.add(original: data, raw: false, processed: nil, params: params, ext: "jpg")
-                item.note = "Fotostreifen"
-                item.mode = Mode.booth.rawValue
-                self.library.save(item)
-                self.job = item
-            }
+            let item = self.library.add(original: data, raw: false, processed: nil, params: params, ext: "jpg", note: "Fotostreifen", mode: Mode.booth.rawValue)
+            DispatchQueue.main.async { self.job = item }
         }
     }
 
@@ -1941,13 +2078,9 @@ extension CameraModel {
         DispatchQueue.global(qos: .userInitiated).async {
             let merged = Merge.double(first, img, mode: b)
             guard let data = Merge.jpeg(merged) else { return }
-            DispatchQueue.main.async {
-                var item = self.library.add(original: data, raw: false, processed: nil, params: params, ext: "jpg")
-                item.note = "Doppelbelichtung, \(b.rawValue)"
-                item.mode = Mode.double.rawValue
-                self.library.save(item)
-                self.job = item
-            }
+            let item = self.library.add(original: data, raw: false, processed: nil, params: params, ext: "jpg",
+                                        note: "Doppelbelichtung, \(b.rawValue)", mode: Mode.double.rawValue)
+            DispatchQueue.main.async { self.job = item }
         }
     }
 
@@ -2087,16 +2220,14 @@ extension CameraModel {
         switch m {
         case .slowmo: q = VideoQuality(width: 1920, height: 1080, fps: 240)
         case .timelapse: q = VideoQuality(width: 3840, height: 2160, fps: 30)
-        case .cinema: q = VideoQuality(width: 1920, height: 1080, fps: 24)
+        case .cinema: q = VideoQuality(width: 3840, height: 2160, fps: 24)
         default: q = settings.speedRamp ? VideoQuality(width: 1920, height: 1080, fps: 120) : VideoQuality.from(settings.videoQuality)
         }
         let video = m.isVideo
         let audio = video && settings.videoAudio && (m == .cinema || (m == .video && !settings.speedRamp))
         let stab = settings.videoStab && m != .timelapse
         let follow = settings.videoFollow && (m == .video || m == .slowmo)
-        fx.cinema = false   // automatische Hintergrund-Unschärfe entfernt
-        fx.blur = cinemaBlur
-        fx.setMask(nil)
+        fx.bars = m == .cinema && held != 0
         fx.setLook(look, lut: lut)
         if audio { AVCaptureDevice.requestAccess(for: .audio) { _ in } }
         let target: AspectRatio = video ? .r9x16 : photoAspect
@@ -2182,12 +2313,13 @@ extension CameraModel {
         let rec = VideoRecorder(quality: q, timeScale: m == .slowmo ? Double(q.fps) / 30 : 1,
                                 keepEvery: m == .timelapse ? max(2, settings.timelapseEvery) : 1, audio: audio && !ramp, ramp: ramp)
         rec.slowFactor = max(2, Double(q.fps) / 30)
+        rec.turn = held
+        fx.bars = m == .cinema && held != 0
         let dolly = dollyOn && m == .video
         if dolly { showToast("Langsam rückwärts gehen, Motiv bleibt gleich groß", seconds: 3) }
         analysisQ.async { self.dollyFlag = dolly; self.dollyRef = nil }
         rampSlow = false
         fx.setLook(look, lut: lut)
-        fx.blur = cinemaBlur
         clearFrame()
         videoTip = nil
         videoQ.async {
@@ -2237,26 +2369,13 @@ extension CameraModel {
         }
     }
 
-    /// Kino-Modus: Fokus auf das angetippte Motiv ziehen
-    func setCinemaFocus(_ p: CGPoint?) {
-        analysisQ.async {
-            self.cinemaFocus = p
-            self.lastCinema = 0
-        }
-    }
-
-    func setCinemaBlur(_ v: Double) {
-        cinemaBlur = v
-        fx.blur = v
-    }
-
     func setFollow(_ on: Bool) {
         settings.videoFollow = on
         let active = on && (mode == .video || mode == .slowmo)
         videoQ.async { self.followActive = active; self.fx.resetFollow() }
     }
 
-    /// Läuft auf analysisQ: Motiv für Mitziehen, Kino-Maske, Live-Tipps
+    /// Läuft auf analysisQ: Motiv für Mitziehen, Live-Tipps
     func videoAnalyze(_ full: CIImage, now: Double, subject: CGRect?, exposure: ExposureAdvice) {
         let m = DispatchQueue.main.sync { self.mode }
         guard m.isVideo else { return }
@@ -2334,13 +2453,9 @@ extension CameraModel {
                 DispatchQueue.main.async { self.showToast("Zusammensetzen fehlgeschlagen") }
                 return
             }
-            DispatchQueue.main.async {
-                var item = self.library.add(original: data, raw: false, processed: nil, params: params, ext: "jpg")
-                item.note = "Doppelgänger, \(shots.count) Mal"
-                item.mode = Mode.clone.rawValue
-                self.library.save(item)
-                self.job = item
-            }
+            let item = self.library.add(original: data, raw: false, processed: nil, params: params, ext: "jpg",
+                                        note: "Doppelgänger, \(shots.count) Mal", mode: Mode.clone.rawValue)
+            DispatchQueue.main.async { self.job = item }
         }
     }
 }

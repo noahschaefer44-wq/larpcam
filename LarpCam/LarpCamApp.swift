@@ -4,8 +4,8 @@ import SwiftUI
 struct LarpCamApp: App {
     init() {
         Typo.register()
-        ModelKit.shared.warmUp()
-        GAIC.shared.warmUp()
+        // GAIC zuerst, danach die Tiefe: beide braucht der erste Scan
+        GAIC.shared.warmUp { ModelKit.shared.warmUp() }
     }
 
     var body: some Scene {

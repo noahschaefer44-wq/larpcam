@@ -14,7 +14,16 @@ enum Develop {
             img = Composer.origin(img.applyingFilter("CIStraightenFilter", parameters: [kCIInputAngleKey: p.straighten * .pi / 180]).cropped(to: e))
         }
         let e = img.extent
-        if !p.freeAspect { img = Composer.crop(img, p.aspect.visible(in: e.width / e.height)) }
+        if !p.freeAspect {
+            let ar = e.width / e.height
+            if ar > 1 {
+                // Querformat: dasselbe Seitenverhältnis, auf die Seite gelegt
+                let v = p.aspect.visible(in: 1 / ar)
+                img = Composer.crop(img, CGRect(x: v.minY, y: v.minX, width: v.height, height: v.width))
+            } else {
+                img = Composer.crop(img, p.aspect.visible(in: ar))
+            }
+        }
         if p.crop != Composer.full {
             img = Composer.crop(img, CropEngine.clamp(p.crop))
         }

@@ -95,6 +95,7 @@ struct CameraScreen: View {
             applyAmbient(true)
         }
         .onDisappear { applyAmbient(false) }
+        .onChange(of: showControls, initial: true) { _, on in cam.wantsHistogram = on }
         .onChange(of: settings.voice) { _, _ in applyAmbient(true) }
         .onChange(of: settings.gps) { _, on in on ? LocationService.shared.start() : LocationService.shared.stop() }
         .onChange(of: showScanner) { _, open in open ? cam.pause() : cam.resume() }
@@ -605,7 +606,7 @@ struct CameraScreen: View {
             if cam.denied {
                 deniedView
             } else if let r = cam.renderer {
-                MetalViewfinder(renderer: r, plan: cam.plan, roll: cam.roll, showLevel: !cam.flat && abs(cam.pitch) < 35 && settings.showLevel && hud,
+                MetalViewfinder(renderer: r, plan: cam.plan, showLevel: cam.upright && settings.showLevel && hud,
                                 look: cam.look, lutID: cam.lut, aligned: cam.aligned,
                                 grid: gridIndex, peaking: peakingOn, peakColor: peakColor,
                                 zebra: settings.zebra, zebraLevel: settings.zebraLevel, falseColor: settings.falseColor,
@@ -800,7 +801,6 @@ struct CameraScreen: View {
             if menu != nil { menu = nil; return }
             let p = CGPoint(x: v.location.x / size.width, y: v.location.y / size.height)
             cam.focusTap(at: p)
-            if cam.mode == .cinema { cam.setCinemaFocus(p) }
             withAnimation(.easeOut(duration: 0.15)) { focusPoint = p }
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
                 withAnimation(.easeOut(duration: 0.3)) { if focusPoint == p { focusPoint = nil } }
@@ -853,7 +853,7 @@ struct CameraScreen: View {
             break
         }
         if cam.mode == .pose {
-            if !cam.flat && abs(cam.pitch) < 35 && settings.showLevel && abs(cam.roll) > 1.5 { return .text("Handy gerade halten") }
+            if settings.showLevel && cam.tilted { return .text("Handy gerade halten") }
             guard let r = cam.poseResult else { return .text("Stell dich ganz ins Bild") }
             if r.score < 0.8 { return .text("Rolle nachstellen  \(Int(r.score * 100)) %") }
             if settings.autoCapture { return .done("Halten, löst gleich aus") }
@@ -866,12 +866,14 @@ struct CameraScreen: View {
         case .idle: return settings.autoScan ? .text("Kurz stillhalten") : .scan("Tippen zum Scannen")
         default: break
         }
-        if !cam.flat && abs(cam.pitch) < 35 && settings.showLevel && abs(cam.roll) > 1.5 { return .text("Handy gerade halten") }
-        if !cam.flat && !cam.front && abs(cam.pitch) > 6 && abs(cam.pitch) < 25 {
-            return .text(cam.pitch > 0 ? "Weniger nach oben kippen" : "Weniger nach unten kippen")
+        if settings.showLevel && cam.tilted { return .text("Handy gerade halten") }
+        if !cam.front && cam.pitchCue != 0 {
+            return .text(cam.pitchCue > 0 ? "Weniger nach oben kippen" : "Weniger nach unten kippen")
         }
         if cam.guide == .guiding, let p = cam.plan {
-            let dx = p.crop.midX - 0.5, dy = p.crop.midY - 0.5
+            // Richtungen so, wie das iPhone gerade gehalten wird
+            let up = Held.toUpright(p.crop, cam.held)
+            let dx = up.midX - 0.5, dy = up.midY - 0.5
             var dir: [String] = []
             if dx > 0.035 { dir.append("rechts") } else if dx < -0.035 { dir.append("links") }
             if dy > 0.035 { dir.append("tiefer") } else if dy < -0.035 { dir.append("höher") }

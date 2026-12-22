@@ -13,7 +13,7 @@ struct OverlayUniforms {
     float level;      // 1 = Wasserwaage zeigen
     float aligned;    // 1 = Sweet Spot erreicht
     float grid;       // 0 aus, 1 Drittel, 2 Goldener Schnitt, 3 Diagonalen, 4 Kreuz, 5 Quadrat
-    float pad;
+    float turn;       // Vierteldrehung beim Halten: 0 hochkant, sonst quer
 };
 
 struct VOut {
@@ -97,7 +97,7 @@ fragment float4 overlayFragment(VOut in [[stage_in]], constant OverlayUniforms& 
         const float3 green = float3(0.2, 0.84, 0.36);
         float2 m = u.size * 0.5;
         bool flat = abs(u.roll) < 1.0;
-        float a = flat ? 0.0 : -u.roll * M_PI_F / 180.0;
+        float a = (flat ? 0.0 : -u.roll * M_PI_F / 180.0) + (abs(u.turn) > 0.5 ? M_PI_F * 0.5 : 0.0);
         float2 d = float2(cos(a), sin(a));
         float g = 6.0 * k, w = u.size.x * 0.2;
         float dl = min(segDist(px, m - d * (g + w), m - d * g), segDist(px, m + d * g, m + d * (g + w)));

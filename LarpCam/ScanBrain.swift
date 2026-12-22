@@ -53,16 +53,15 @@ enum ScanBrain {
 
     /// GAIC-Bewertung aller Ausschnitte mit den Regeln. Mehrere Bilder werden gemittelt, damit ein
     /// kurzes Wackeln den Vorschlag nicht kippt. Dazu: dein gelernter Geschmack und die Horizont-Regel.
-    static func rank(_ images: [CIImage], subjects: [Subject], avoid: [CGRect] = []) -> (cands: [Candidate], full: Float, spread: Float, ms: Double)? {
+    static func rank(_ image: CIImage, features: [GAIC.Features], subjects: [Subject], avoid: [CGRect] = []) -> (cands: [Candidate], full: Float, spread: Float, ms: Double)? {
         let t0 = CACurrentMediaTime()
-        guard let image = images.last else { return nil }
         let ar = image.extent.width / max(image.extent.height, 1)
         // gleiches Seitenverhältnis wie der Sucher: ganzes Bild bis gut doppelter Zoom
         let rects = GAIC.anchors(aspect: ar, imageAspect: ar, steps: 9, minEdge: 0.45, positions: 6)
         var sum = [Float](repeating: 0, count: rects.count)
         var used = 0
-        for img in images.suffix(2) {
-            guard let F = GAIC.shared.features(img), let sc = GAIC.shared.score(F, crops: rects) else { continue }
+        for F in features.suffix(2) {
+            guard let sc = GAIC.shared.score(F, crops: rects) else { continue }
             for i in sum.indices { sum[i] += sc[i] }
             used += 1
         }
@@ -174,6 +173,13 @@ enum ScanBrain {
         }
         return Decision(frame: frame, subject: pick?.subject, candidates: ranked.cands, full: ranked.full, spread: ranked.spread,
                         gaicMS: ranked.ms, hint: nil, look: nil, aiMS: nil, aiNote: note)
+    }
+
+    /// Kann die Meinung der KI den Rahmen noch ändern? Nur wenn ein anderes Motiv fast so gut abschneidet.
+    /// Sonst muss der Scan nicht auf sie warten, ihr Hinweis kommt dann nach.
+    static func contested(_ ranked: (cands: [Candidate], full: Float, spread: Float, ms: Double)) -> Bool {
+        guard let best = ranked.cands.max(by: { $0.score < $1.score }) else { return false }
+        return ranked.cands.contains { $0.subject != nil && $0.subject != best.subject && $0.score >= best.score - 0.5 * ranked.spread }
     }
 
     /// Hinweis ohne Sprachmodell, aus Geometrie und Motivname
@@ -311,7 +317,7 @@ enum ScanAdvisor {
         }
         if sem.wait(timeout: .now() + timeout) == .timedOut {
             box.lock.lock(); box.timedOut = true; let a = box.a; box.lock.unlock()
-            if a == nil { DevLog.shared.log("ki", "Apple Intelligence braucht länger als \(timeout) s, Rahmen kommt ohne sie") }
+            if a == nil { DevLog.shared.log("ki", timeout > 0 ? "Apple Intelligence braucht länger als \(timeout) s, Rahmen kommt ohne sie" : "Motiv eindeutig, Hinweis von Apple Intelligence kommt nach") }
             return a
         }
         return box.a

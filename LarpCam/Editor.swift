@@ -21,7 +21,7 @@ enum AutoEdit {
         defer { DevLog.shared.log("edit", "Analyse fertig in \(Int((CACurrentMediaTime() - t0) * 1000)) ms") }
         var p = start
         var report = AutoReport()
-        let small = Composer.downscaled(Composer.origin(source), maxSide: 1024)
+        let small = Composer.fixed(source, maxSide: 1024)
         report.exposure = ExposureMeter.measure(small)
 
         // Horizont auf dem bereits entzerrten Bild
@@ -34,7 +34,7 @@ enum AutoEdit {
         // Ausschnitt: Raster-Anker vorsortiert, die KI entscheidet
         probe = p
         probe.crop = Composer.full
-        let base = Develop.geometry(small, probe)
+        let base = Composer.fixed(Develop.geometry(small, probe), maxSide: 1024)
         var cands: [(CGRect, CGFloat)] = [(Composer.full, 0)]
         if !GAIC.shared.available, let info = SceneAnalyzer.analyze(base, pose: true) {
             cands = CropEngine.ranked(info, limit: 14).map { ($0, CropEngine.score($0, info)) }
@@ -84,6 +84,13 @@ enum AutoEdit {
             DevLog.shared.log("crop", "\(cands.count) Ausschnitte, voll \(String(format: "%.2f", fullScore)), bester \(String(format: "%.2f", bestScore)), gewählt \(best == Composer.full ? "ganzes Bild" : "\(best)")")
         }
         report.tried = cands.count
+        // Entwickeln: Grundkorrektur und Look passend zum Motiv. Ersetzt Apples Auto-Korrektur, also gar nicht erst vergleichen.
+        if AppSettings.shared.autoEdit {
+            p.auto = false
+            report.beforeRecipe = p
+            report.recipe = AutoRecipe.apply(to: &p, image: Develop.geometry(small, p), style: AppSettings.shared.editStyle)
+            return (p, report)
+        }
         report.before = await Aesthetics.score(Develop.geometry(small, start))
 
         // Auto-Korrektur behalten, wenn sie die Bewertung nicht verschlechtert
@@ -99,12 +106,6 @@ enum AutoEdit {
         } else {
             p.auto = true
             report.after = sA ?? sB
-        }
-
-        // Entwickeln: Grundkorrektur und Look passend zum Motiv
-        if AppSettings.shared.autoEdit {
-            report.beforeRecipe = p
-            report.recipe = AutoRecipe.apply(to: &p, image: Develop.geometry(small, p), style: AppSettings.shared.editStyle)
         }
         return (p, report)
     }

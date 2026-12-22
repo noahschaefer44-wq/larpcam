@@ -111,7 +111,11 @@ enum ColorEngine {
         let skin = (p.look == .mono || p.look == .silver) ? 0 : (p.skinProtect ?? 0)
         let spline = MonotoneCurve(ys: p.curve)
         func curveMap(_ x: Double) -> Double { spline.value(x) }
-        for bi in 0..<n {
+        let mixerOn = ColorBand.allCases.contains { p.hue[$0.rawValue] != 0 || p.saturation[$0.rawValue] != 0 || p.luminance[$0.rawValue] != 0 }
+        // 36 000 Farben, auf alle Kerne verteilt: beim Ziehen am Regler zählt jede Millisekunde
+        data.withUnsafeMutableBufferPointer { buf in
+        let out = buf.baseAddress!
+        DispatchQueue.concurrentPerform(iterations: n) { bi in
             for gi in 0..<n {
                 for ri in 0..<n {
                     var r = Double(ri) / Double(n - 1), g = Double(gi) / Double(n - 1), b = Double(bi) / Double(n - 1)
@@ -141,7 +145,7 @@ enum ColorEngine {
                     // HSL-Mischer
                     var (h, s, l) = rgbToHSL(clamp(r), clamp(g), clamp(b))
                     var dh = 0.0, ds = 0.0, dl = 0.0
-                    for band in ColorBand.allCases {
+                    if mixerOn { for band in ColorBand.allCases {
                         let i = band.rawValue
                         guard p.hue[i] != 0 || p.saturation[i] != 0 || p.luminance[i] != 0 else { continue }
                         var d = abs(h - band.center)
@@ -150,7 +154,7 @@ enum ColorEngine {
                         dh += w * p.hue[i] * 30
                         ds += w * p.saturation[i]
                         dl += w * p.luminance[i] * 0.2 * s
-                    }
+                    } }
                     if dh != 0 || ds != 0 || dl != 0 {
                         h = (h + dh + 360).truncatingRemainder(dividingBy: 360)
                         s = clamp(s * (1 + ds))
@@ -195,17 +199,21 @@ enum ColorEngine {
                     }
 
                     let i = (bi * n * n + gi * n + ri) * 4
-                    data[i] = Float(clamp(r)); data[i + 1] = Float(clamp(g)); data[i + 2] = Float(clamp(b)); data[i + 3] = 1
+                    out[i] = Float(clamp(r)); out[i + 1] = Float(clamp(g)); out[i + 2] = Float(clamp(b)); out[i + 3] = 1
                 }
             }
         }
+        }
         let d = data.withUnsafeBufferPointer { Data(buffer: $0) }
         lock.lock()
-        if cache.count > 24 { cache.removeAll() }
+        if cache.count > 48 { cache.removeAll() }
         cache[key] = d
         lock.unlock()
         return d
     }
+
+    /// Bei Speicherwarnung
+    static func trim() { lock.lock(); cache.removeAll(); lock.unlock() }
 
     static func clamp(_ v: Double) -> Double { max(0, min(1, v)) }
 

@@ -27,19 +27,19 @@ struct VideoQuality: Hashable, Identifiable {
     }
 }
 
-/// Bildbearbeitung für Video, live im Sucher und in der Datei: Look/LUT, Kino-Unschärfe, digitales Mitziehen
+/// Bildbearbeitung für Video, live im Sucher und in der Datei: Look/LUT, Kinobalken, digitales Mitziehen
 final class VideoFX {
     private let lock = NSLock()
     private var lut: CIFilter?
     private var lutKey = ""
-    private var mask: CIImage?           // weiß = scharf, beliebige Größe, normalisiert gestreckt
-    private var previousMask: CIImage?
-    private var maskChanged = 0.0
-    var blur: Double = 0.6               // 0 bis 1, Kino-Unschärfe
-    var cinema = false
+    /// Kinobalken 2,39:1, wenn das iPhone quer gehalten wird
+    var bars = false
     var follow = false
     private var subject: CGRect?         // normalisiert, oben links
     private var crop = Composer.full     // normalisiert, oben links
+
+    /// Bildhöhe bei 2,39:1 als Anteil von 16:9
+    static let cinemaShare: CGFloat = (16.0 / 9.0) / 2.39
 
     func setLook(_ look: FilmLook, lut id: String?) {
         let key = "\(look.rawValue)|\(id ?? "")"
@@ -47,14 +47,6 @@ final class VideoFX {
         guard key != lutKey else { return }
         lutKey = key
         lut = id.flatMap { LUTStore.shared.filter($0) } ?? look.filter()
-    }
-
-    func setMask(_ m: CIImage?) {
-        lock.lock()
-        previousMask = mask
-        mask = m
-        maskChanged = CACurrentMediaTime()
-        lock.unlock()
     }
 
     func setSubject(_ r: CGRect?) {
@@ -82,25 +74,12 @@ final class VideoFX {
 
     func process(_ input: CIImage, look: Bool, following: Bool) -> CIImage {
         lock.lock()
-        let m = mask, pm = previousMask, since = CACurrentMediaTime() - maskChanged
         let f = look ? lut : nil
         let c = crop
-        let cin = cinema, b = blur
+        let cinema = bars
         lock.unlock()
         var img = Composer.origin(input)
         let e = img.extent
-        if cin, let m {
-            // weicher Übergang zwischen Masken, damit die Schärfe nicht springt
-            var sharp = Self.fit(m, e)
-            if let pm, since < 0.4 {
-                sharp = sharp.applyingFilter("CIDissolveTransition", parameters: [kCIInputTargetImageKey: sharp, kCIInputImageKey: Self.fit(pm, e), kCIInputTimeKey: since / 0.4])
-            }
-            let blurMask = sharp.applyingFilter("CIColorInvert").clampedToExtent()
-                .applyingGaussianBlur(sigma: Double(e.width) * 0.006).cropped(to: e)
-            img = img.clampedToExtent().applyingFilter("CIMaskedVariableBlur", parameters: [
-                "inputMask": blurMask, kCIInputRadiusKey: b * Double(e.width) * 0.018
-            ]).cropped(to: e)
-        }
         if let f {
             f.setValue(img, forKey: kCIInputImageKey)
             img = (f.outputImage ?? img).cropped(to: e)
@@ -114,44 +93,15 @@ final class VideoFX {
                 .applyingFilter("CILanczosScaleTransform", parameters: [kCIInputScaleKey: 1.0])
                 .cropped(to: CGRect(origin: .zero, size: e.size))
         }
+        if cinema {
+            // Der Puffer steht hochkant, quer gehalten liegen die Balken also links und rechts
+            let w = (e.width * (1 - VideoFX.cinemaShare) / 2).rounded()
+            let black = CIImage(color: .black)
+            img = black.cropped(to: CGRect(x: 0, y: 0, width: w, height: e.height))
+                .composited(over: black.cropped(to: CGRect(x: e.width - w, y: 0, width: w, height: e.height)).composited(over: img))
+                .cropped(to: e)
+        }
         return img
-    }
-
-    private static func fit(_ m: CIImage, _ e: CGRect) -> CIImage {
-        let me = m.extent
-        return m.transformed(by: CGAffineTransform(translationX: -me.minX, y: -me.minY))
-            .transformed(by: CGAffineTransform(scaleX: e.width / me.width, y: e.height / me.height)).cropped(to: e)
-    }
-
-    /// Maske für den Kino-Modus: Personen, sonst das Objekt am Fokuspunkt
-    static func cinemaMask(_ img: CIImage, focus: CGPoint?) -> CIImage? {
-        let small = Composer.downscaled(Composer.origin(img), maxSide: 512)
-        let handler = VNImageRequestHandler(ciImage: small, options: [:])
-        if focus == nil {
-            let person = VNGeneratePersonSegmentationRequest()
-            person.qualityLevel = .balanced
-            if (try? handler.perform([person])) != nil, let pb = person.results?.first?.pixelBuffer {
-                let m = CIImage(cvPixelBuffer: pb)
-                if Merge.meanLuma(m) > 0.02 { return m }
-            }
-        }
-        let fg = VNGenerateForegroundInstanceMaskRequest()
-        guard (try? handler.perform([fg])) != nil, let obs = fg.results?.first else { return nil }
-        var pick = obs.allInstances
-        if let f = focus {
-            // Instanz unter dem Fokuspunkt
-            let map = obs.instanceMask
-            CVPixelBufferLockBaseAddress(map, .readOnly)
-            let w = CVPixelBufferGetWidth(map), h = CVPixelBufferGetHeight(map), row = CVPixelBufferGetBytesPerRow(map)
-            if let base = CVPixelBufferGetBaseAddress(map) {
-                let x = min(w - 1, max(0, Int(f.x * CGFloat(w)))), y = min(h - 1, max(0, Int(f.y * CGFloat(h))))
-                let v = base.advanced(by: y * row).assumingMemoryBound(to: UInt8.self)[x]
-                if v > 0 { pick = IndexSet(integer: Int(v)) }
-            }
-            CVPixelBufferUnlockBaseAddress(map, .readOnly)
-        }
-        guard let pb = try? obs.generateScaledMaskForImage(forInstances: pick, from: handler) else { return nil }
-        return CIImage(cvPixelBuffer: pb)
     }
 }
 
@@ -190,6 +140,11 @@ final class VideoRecorder {
         url = FileManager.default.temporaryDirectory.appendingPathComponent("LarpCam-\(UUID().uuidString).mov")
     }
 
+    /// Quer gefilmt: Abspielgeräte drehen das hochkant gespeicherte Bild damit richtig herum
+    var turn = 0
+    /// Für Tests und Nachbearbeitung: auf den Encoder warten statt Bilder zu verwerfen
+    var waits = false
+
     /// Länge des fertigen Clips in Sekunden
     var duration: Double { lastTime }
 
@@ -201,7 +156,8 @@ final class VideoRecorder {
             AVVideoCompressionPropertiesKey: [AVVideoAverageBitRateKey: quality.bitrate,
                                               AVVideoExpectedSourceFrameRateKey: quality.fps]
         ])
-        v.expectsMediaDataInRealTime = true
+        v.expectsMediaDataInRealTime = !waits
+        if turn != 0 { v.transform = CGAffineTransform(rotationAngle: turn < 0 ? -.pi / 2 : .pi / 2) }
         let a = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: v, sourcePixelBufferAttributes: [
             kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
             kCVPixelBufferWidthKey as String: Int(size.width), kCVPixelBufferHeightKey as String: Int(size.height),
@@ -232,6 +188,10 @@ final class VideoRecorder {
         frames += 1
         if keepEvery > 1 && (frames - 1) % keepEvery != 0 { return }
         if writer == nil { guard setup(size: img.extent.size, at: t) else { return } }
+        if waits, let v = videoIn {
+            var tries = 0
+            while !v.isReadyForMoreMediaData && tries < 2000 { Thread.sleep(forTimeInterval: 0.005); tries += 1 }
+        }
         guard let start, let v = videoIn, let a = adaptor, v.isReadyForMoreMediaData, let pool = a.pixelBufferPool else { return }
         var pb: CVPixelBuffer?
         CVPixelBufferPoolCreatePixelBuffer(nil, pool, &pb)

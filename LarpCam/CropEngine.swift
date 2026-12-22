@@ -33,6 +33,47 @@ enum Composer {
     static func origin(_ image: CIImage) -> CIImage {
         image.transformed(by: CGAffineTransform(translationX: -image.extent.minX, y: -image.extent.minY))
     }
+
+    /// Verkleinert und sofort in einen eigenen Puffer gerechnet. Core Image rechnet sonst erst bei jedem Zugriff
+    /// (also für jede Erkennung neu) und hält so lange den Kamerapuffer fest: gehen die aus, friert der Sucher ein.
+    static func fixed(_ image: CIImage, maxSide: CGFloat) -> CIImage {
+        let s = origin(downscaled(image, maxSide: maxSide))
+        let w = max(1, Int(s.extent.width.rounded())), h = max(1, Int(s.extent.height.rounded()))
+        guard let pb = ModelKit.buffer(s.clampedToExtent(), w, h) else { return s }
+        return CIImage(cvPixelBuffer: pb, options: [.colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!])
+    }
+
+    /// Einmal fest gerechnet, mit vollem Farbumfang (16 Bit): für die Arbeitskopie im Editor
+    static func baked(_ image: CIImage) -> CIImage {
+        guard let space = CGColorSpace(name: CGColorSpace.extendedSRGB),
+              let cg = ctx.createCGImage(image, from: image.extent, format: .RGBAh, colorSpace: space, deferred: false) else { return image }
+        return CIImage(cgImage: cg)
+    }
+}
+
+/// Wie das iPhone gehalten wird. Der Sucher bleibt immer hochkant; für die Erkennung und das fertige Foto
+/// zählt aber, wo oben ist. Vierteldrehungen: 0 hochkant, −1 Oberkante links, +1 Oberkante rechts.
+enum Held {
+    /// Bild aus dem Sucher aufrecht stellen
+    static func upright(_ image: CIImage, _ q: Int) -> CIImage {
+        q == 0 ? image : Composer.origin(image.oriented(q < 0 ? .left : .right))
+    }
+    /// Rahmen aus Sucher-Koordinaten in das aufrechte Bild (beide oben links, 0…1)
+    static func toUpright(_ r: CGRect, _ q: Int) -> CGRect {
+        switch q {
+        case 0: return r
+        case ..<0: return CGRect(x: r.minY, y: 1 - r.maxX, width: r.height, height: r.width)
+        default: return CGRect(x: 1 - r.maxY, y: r.minX, width: r.height, height: r.width)
+        }
+    }
+    /// und zurück
+    static func toFinder(_ r: CGRect, _ q: Int) -> CGRect {
+        switch q {
+        case 0: return r
+        case ..<0: return CGRect(x: 1 - r.maxY, y: r.minX, width: r.height, height: r.width)
+        default: return CGRect(x: r.minY, y: 1 - r.maxX, width: r.height, height: r.width)
+        }
+    }
 }
 
 /// Zuschnitt-Engine nach dem GAIC-Prinzip (Grid Anchor based Image Cropping):

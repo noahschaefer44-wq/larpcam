@@ -230,14 +230,14 @@ final class VideoTests: XCTestCase {
     func testRecorderWritesClipWithFXAndSlowmo() throws {
         let fx = VideoFX()
         fx.setLook(.warm, lut: nil)
-        fx.cinema = true
-        fx.setMask(CIImage(color: .white).cropped(to: CGRect(x: 100, y: 100, width: 200, height: 300))
-            .composited(over: CIImage(color: .black).cropped(to: CGRect(x: 0, y: 0, width: 540, height: 960))))
+        fx.bars = true
         fx.follow = true
         fx.setSubject(CGRect(x: 0.6, y: 0.3, width: 0.2, height: 0.2))
         let base = CIImage(image: PipelineTests.sample(540, 960))!
         for scale in [1.0, 4.0] {
             let rec = VideoRecorder(quality: VideoQuality(width: 960, height: 540, fps: 30), timeScale: scale, audio: false)
+            rec.waits = true
+            rec.turn = scale > 1 ? -1 : 0
             for i in 0..<30 {
                 fx.stepFollow(fps: 30)
                 let img = fx.process(base, look: true, following: true)
@@ -254,6 +254,91 @@ final class VideoTests: XCTestCase {
             let dur = asset.duration.seconds
             print("VIDEO scale", scale, "Dauer", dur, "Größe", (try? Data(contentsOf: url).count) ?? 0)
             XCTAssertGreaterThan(dur, 0.8 * scale)
+            // quer gefilmt: Breite und Höhe tauschen beim Abspielen
+            if let t = asset.tracks(withMediaType: .video).first {
+                let r = CGRect(origin: .zero, size: t.naturalSize).applying(t.preferredTransform)
+                print("VIDEO abgespielt", r.width, r.height)
+                XCTAssertEqual(r.width > r.height, scale > 1)
+            }
+        }
+    }
+}
+
+/// Halterichtung, feste Puffer, Querformat und Aufnahmedaten
+final class CoreTests: XCTestCase {
+    func testHeldMapsThereAndBack() {
+        let r = CGRect(x: 0.1, y: 0.2, width: 0.3, height: 0.5)
+        for q in [-1, 0, 1] {
+            let b = Held.toFinder(Held.toUpright(r, q), q)
+            for (x, y) in [(b.minX, r.minX), (b.minY, r.minY), (b.width, r.width), (b.height, r.height)] { XCTAssertEqual(x, y, accuracy: 1e-9) }
+        }
+    }
+
+    /// Rahmen und Bild müssen sich gleich drehen: ein heller Fleck bleibt in seinem Rahmen
+    func testHeldImageAndRectAgree() {
+        let base = CIImage(color: .black).cropped(to: CGRect(x: 0, y: 0, width: 300, height: 400))
+        // oben links normalisiert: x 0,1–0,3, y 0,1–0,2
+        let box = CGRect(x: 0.1, y: 0.1, width: 0.2, height: 0.1)
+        let img = CIImage(color: .white).cropped(to: CGRect(x: 30, y: 320, width: 60, height: 40)).composited(over: base)
+        for q in [-1, 0, 1] {
+            let up = Held.upright(img, q)
+            XCTAssertEqual(up.extent.width > up.extent.height, q != 0)
+            let m = PipelineTests.stats(Composer.crop(up, Held.toUpright(box, q))).mean
+            XCTAssertGreaterThan(m, 0.95, "Drehung \(q)")
+        }
+    }
+
+    func testFixedKeepsImage() {
+        let src = CIImage(image: PipelineTests.sample(1200, 1600))!
+        let f = Composer.fixed(src, maxSide: 512)
+        XCTAssertEqual(max(f.extent.width, f.extent.height), 512, accuracy: 1)
+        XCTAssertEqual(PipelineTests.stats(f).mean, PipelineTests.stats(src).mean, accuracy: 0.02)
+        let b = Composer.baked(f)
+        XCTAssertEqual(PipelineTests.stats(b).mean, PipelineTests.stats(src).mean, accuracy: 0.02)
+    }
+
+    func testLandscapeKeepsAspect() {
+        var p = EditParams()
+        p.aspect = .r9x16
+        let wide = CIImage(color: .gray).cropped(to: CGRect(x: 0, y: 0, width: 1600, height: 1200))
+        let g = Develop.geometry(wide, p).extent
+        XCTAssertEqual(g.width / g.height, 16.0 / 9.0, accuracy: 0.02)
+        let tall = CIImage(color: .gray).cropped(to: CGRect(x: 0, y: 0, width: 1200, height: 1600))
+        let t = Develop.geometry(tall, p).extent
+        XCTAssertEqual(t.width / t.height, 9.0 / 16.0, accuracy: 0.02)
+    }
+
+    func testExportKeepsMetadata() throws {
+        // JPEG mit Aufnahmedaten in die Bibliothek legen und fertig entwickelt wieder auslesen
+        let cg = try XCTUnwrap(PipelineTests.sample().cgImage)
+        let raw = NSMutableData()
+        let dest = try XCTUnwrap(CGImageDestinationCreateWithData(raw, "public.jpeg" as CFString, 1, nil))
+        CGImageDestinationAddImage(dest, cg, ["{Exif}": ["ExposureTime": 0.01, "FNumber": 1.8] as [String: Any], "{TIFF}": ["Model": "Testkamera"] as [String: Any]] as [String: Any] as CFDictionary)
+        XCTAssertTrue(CGImageDestinationFinalize(dest))
+        let item = LibraryStore.shared.add(original: raw as Data, raw: false, processed: nil, params: EditParams(), ext: "jpg")
+        defer { LibraryStore.shared.delete(item) }
+        let data = try XCTUnwrap(LibraryStore.shared.encode(cg, for: item))
+        let props = try XCTUnwrap(CIImage(data: data)?.properties)
+        XCTAssertEqual((props["{TIFF}"] as? [String: Any])?["Model"] as? String, "Testkamera")
+        XCTAssertEqual((props["{Exif}"] as? [String: Any])?["FNumber"] as? Double ?? 0, 1.8, accuracy: 0.01)
+    }
+
+    func testSpeed() {
+        var p = EditParams()
+        p.look = .warm; p.vibrance = 0.123; p.temperature = 0.1
+        var t = CACurrentMediaTime()
+        _ = ColorEngine.cube(p)
+        print("DEV Farbwürfel \(Int((CACurrentMediaTime() - t) * 1000)) ms")
+        let big = CIImage(image: PipelineTests.sample(3000, 4000))!
+        let lazyProxy = Composer.downscaled(big, maxSide: 1600), baked = Composer.baked(lazyProxy)
+        for (name, img) in [("bisher", lazyProxy), ("fest", baked)] {
+            _ = Composer.ctx.createCGImage(Develop.tone(img, p, auto: []), from: img.extent)
+            t = CACurrentMediaTime()
+            for i in 0..<5 {
+                p.exposure = Double(i) * 0.05
+                _ = Composer.ctx.createCGImage(Develop.tone(img, p, auto: []), from: img.extent)
+            }
+            print("DEV Vorschau \(name): \(Int((CACurrentMediaTime() - t) * 200)) ms je Bild")
         }
     }
 }
@@ -263,6 +348,7 @@ final class CreativeTests: XCTestCase {
     func makeClip(seconds: Int, ramp: Bool = false) throws -> URL {
         let base = CIImage(image: PipelineTests.sample(540, 960))!
         let rec = VideoRecorder(quality: VideoQuality(width: 960, height: 540, fps: 30), audio: false, ramp: ramp)
+        rec.waits = true
         for i in 0..<(seconds * 30) {
             if ramp { rec.slow = i > 15 && i < 30 }
             let img = base.transformed(by: CGAffineTransform(translationX: CGFloat(i % 20), y: 0)).cropped(to: base.extent)

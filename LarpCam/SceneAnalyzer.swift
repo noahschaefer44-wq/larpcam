@@ -57,7 +57,8 @@ struct SceneInfo {
 /// Motiv-Erkennung mit Vision: Gesichter samt Blickrichtung, Personen, Körperpose,
 /// Aufmerksamkeits-Saliency und Bildsymmetrie
 enum SceneAnalyzer {
-    static func analyze(_ image: CIImage, pose: Bool) -> SceneInfo? {
+    /// `live`: im Sucher wird die Symmetrie nicht gebraucht
+    static func analyze(_ image: CIImage, pose: Bool, live: Bool = false) -> SceneInfo? {
         let attention = VNGenerateAttentionBasedSaliencyImageRequest()
         let faces = VNDetectFaceLandmarksRequest()
         let humans = VNDetectHumanRectanglesRequest()
@@ -66,8 +67,8 @@ enum SceneAnalyzer {
         try? handler.perform([attention, faces, humans])
 
         let sal = attention.results?.first
-        let heat = sal.flatMap { Heatmap($0.pixelBuffer) }
-        let symmetry = symmetryScore(image)
+        let heat = live ? nil : sal.flatMap { Heatmap($0.pixelBuffer) }
+        let symmetry = live ? 0 : symmetryScore(image)
 
         func flip(_ b: CGRect) -> CGRect {
             CGRect(x: b.minX, y: 1 - b.maxY, width: b.width, height: b.height)
@@ -146,8 +147,8 @@ enum SceneAnalyzer {
         let handler = VNImageRequestHandler(ciImage: image, options: [:])
         try? handler.perform([attention, objectness, faces, humans])
 
-        let heat = attention.results?.first.flatMap { Heatmap($0.pixelBuffer) }
-        let symmetry = symmetryScore(image)
+        let heat = precise ? attention.results?.first.flatMap { Heatmap($0.pixelBuffer) } : nil
+        let symmetry = precise ? symmetryScore(image) : 0
         func flip(_ b: CGRect) -> CGRect { CGRect(x: b.minX, y: 1 - b.maxY, width: b.width, height: b.height) }
 
         var out: [SceneInfo] = []

@@ -2,6 +2,7 @@ import CoreML
 import CoreImage
 import CoreVideo
 import Accelerate
+import UIKit
 
 /// Zusätzliche KI-Modelle, die der Build von Hugging Face lädt und als .mlmodelc beilegt:
 /// LaMa (Objekte entfernen), Real-ESRGAN (4× hochrechnen), Depth Anything V2 (Tiefe).
@@ -14,7 +15,17 @@ final class ModelKit {
 
     private var models: [Kind: MLModel] = [:]
     private let lock = NSLock()
+    /// Eigene Sperre je Modell: ein großes Modell, das gerade lädt, darf den Scan nicht aufhalten
+    private let loading: [Kind: NSLock] = Dictionary(uniqueKeysWithValues: Kind.allCases.map { ($0, NSLock()) })
     private var inpaintCache: (key: String, image: CIImage)?
+
+    init() {
+        NotificationCenter.default.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: nil) { [weak self] _ in
+            self?.unload([.lama, .esrgan])
+            ColorEngine.trim()
+            DevLog.shared.log("speicher", "Warnung vom System, große Modelle entladen")
+        }
+    }
 
     func url(_ k: Kind) -> URL? {
         Bundle.main.url(forResource: k.rawValue, withExtension: "mlmodelc")
@@ -27,27 +38,38 @@ final class ModelKit {
     static func log(_ s: String) { if debug { print("PROBE", s) } }
 
     func model(_ k: Kind) -> MLModel? {
-        lock.lock(); defer { lock.unlock() }
-        if let m = models[k] { return m }
+        let gate = loading[k]!
+        gate.lock(); defer { gate.unlock() }
+        lock.lock()
+        let have = models[k]
+        lock.unlock()
+        if let have { return have }
         guard let u = url(k) else { return nil }
         let c = MLModelConfiguration()
         c.computeUnits = .all
         guard let m = try? MLModel(contentsOf: u, configuration: c) else { return nil }
-        models[k] = m
+        lock.lock(); models[k] = m; lock.unlock()
         return m
     }
 
-    /// Modelle im Hintergrund vorladen. Der erste Start auf der Neural Engine dauert,
-    /// sonst wartet der Editor beim ersten Strich darauf.
-    func warmUp() {
-        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 2) {
-            for k in [Kind.lama, .depth, .esrgan] where self.available(k) { _ = self.model(k) }
+    /// Modelle im Hintergrund vorladen. Beim Start nur, was der Scan braucht; die großen Editor-Modelle
+    /// kommen erst, wenn der KI-Bereich aufgeht (spart mehrere hundert MB und die Neural Engine beim Start).
+    func warmUp(_ kinds: [Kind] = [.depth]) {
+        DispatchQueue.global(qos: .utility).async {
+            for k in kinds where self.available(k) { _ = self.model(k) }
         }
     }
 
     /// Speicher freigeben, z. B. wenn der Editor schließt
     func unload() {
-        lock.lock(); models = [:]; inpaintCache = nil; lock.unlock()
+        unload(Kind.allCases)
+    }
+
+    func unload(_ kinds: [Kind]) {
+        lock.lock()
+        for k in kinds { models[k] = nil }
+        inpaintCache = nil
+        lock.unlock()
     }
 
     // MARK: Objekte entfernen
