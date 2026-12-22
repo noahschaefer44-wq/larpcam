@@ -84,18 +84,18 @@ struct Photographer: Identifiable, Equatable {
     var says: String = ""
 
     static let all: [Photographer] = [
-        Photographer(id: "all", title: "Allround", detail: "Für jede Szene", icon: "sparkles"),
-        Photographer(id: "portrait", title: "Porträt", detail: "Nah dran, weiche Haut", icon: "person.crop.rectangle", fill: 0.45,
+        Photographer(id: "all", title: "Ich selbst", detail: "Für jede Szene, ohne Vorliebe", icon: "camera"),
+        Photographer(id: "portrait", title: "Paparazzo", detail: "Porträts: nah dran, weiche Haut", icon: "person.crop.rectangle", fill: 0.45,
                      looks: ["Album", "Honig", "Silber"], says: "Nah am Menschen"),
-        Photographer(id: "land", title: "Landschaft", detail: "Weit und klar", icon: "mountain.2", minEdge: 0.72,
+        Photographer(id: "land", title: "Naturfilmer", detail: "Landschaft: weit und klar", icon: "mountain.2", minEdge: 0.72,
                      looks: ["Klar", "Hafen", "Dämmer"], says: "Viel Raum für die Weite"),
-        Photographer(id: "street", title: "Street", detail: "Kontrast und Schwarzweiß", icon: "building.2", fill: 0.28,
+        Photographer(id: "street", title: "Reporter", detail: "Straße: Kontrast und Schwarzweiß", icon: "building.2", fill: 0.28,
                      looks: ["Mono", "Kino", "Presse"], says: "Klar und direkt"),
-        Photographer(id: "food", title: "Food", detail: "Dicht am Teller, warm", icon: "fork.knife", fill: 0.55,
+        Photographer(id: "food", title: "Foodblogger", detail: "Essen: dicht am Teller, warm", icon: "fork.knife", fill: 0.55,
                      looks: ["Honig", "Album", "Klar"], says: "Dicht dran macht Appetit"),
-        Photographer(id: "minimal", title: "Minimal", detail: "Kleines Motiv, viel Luft", icon: "square.dashed", fill: 0.12,
+        Photographer(id: "minimal", title: "Architekt", detail: "Minimal: kleines Motiv, viel Luft", icon: "square.dashed", fill: 0.12,
                      looks: ["Rauch", "Natur", "Archiv"], says: "Die Leere gehört zum Bild"),
-        Photographer(id: "analog", title: "Analog", detail: "Wie vom Film", icon: "film",
+        Photographer(id: "analog", title: "Flohmarktkamera", detail: "Analog: wie vom Film", icon: "film",
                      looks: ["Archiv", "Sofort", "Terra"], says: "Ruhig wie auf Film")
     ]
 
@@ -158,6 +158,7 @@ enum LookPicker {
         for l in photographer.looks { add(l, "\(photographer.title): \(effect[l] ?? "")") }
         let alt = second[r.name] ?? "Natur"
         add(alt, "Zum Vergleich: \(effect[alt] ?? "")")
+        if mono { add("Natur", "Doch in Farbe: \(effect["Natur"] ?? "")") }
         if !mono { add("Mono", "Ohne Farbe: \(effect["Mono"] ?? "")") }
         let small = Composer.fixed(square(image), maxSide: 180)
         return names.map { n, why in

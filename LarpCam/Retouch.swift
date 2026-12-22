@@ -76,6 +76,7 @@ final class RetouchModel: ObservableObject {
     @Published var before: UIImage?
     @Published var results: [String: UIImage] = [:]
     @Published var busy = false
+    @Published var hasPerson: Bool?
     private let queue = DispatchQueue(label: "larpcam.retouch", qos: .userInitiated)
     private var run = 0
 
@@ -98,6 +99,8 @@ final class RetouchModel: ObservableObject {
             let b = Composer.ctx.createCGImage(now, from: now.extent).map { UIImage(cgImage: $0) }
             DispatchQueue.main.async { if r == self.run { self.before = b } }
             var masks = AITools.masks(for: geo)
+            let person = masks.person.map { Merge.meanLuma($0) > 0.01 } ?? false
+            DispatchQueue.main.async { if r == self.run { self.hasPerson = person } }
             AITools.addDepth(&masks, image: geo)
             let order = RetouchPreset.all.filter { $0.kind == first } + RetouchPreset.all.filter { $0.kind != first }
             for preset in order {
@@ -232,5 +235,6 @@ struct RetouchSheet: View {
         .preferredColorScheme(.dark)
         .onAppear { m.load(m.item, first: kind) }
         .onChange(of: kind) { _, _ in selected = "" }
+        .onChange(of: m.hasPerson) { _, p in if p == false && selected.isEmpty { kind = .place } }
     }
 }

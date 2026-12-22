@@ -55,10 +55,15 @@ struct CameraScreen: View {
             }
             .animation(.easeOut(duration: 0.25), value: cam.aspect)
 
-            hintLine
-                .padding(.horizontal, 20)
-                .frame(height: 44)
-                .opacity(hud && cam.held == 0 ? 1 : 0)
+            // Beim Filtern Platz sparen, damit der Sucher gleich groß bleibt
+            if !showFilters {
+                hintLine
+                    .padding(.horizontal, 20)
+                    .frame(height: 44)
+                    .opacity(hud && cam.held == 0 ? 1 : 0)
+            } else {
+                Color.clear.frame(height: 8)
+            }
 
             Spacer(minLength: 0)
 
@@ -342,11 +347,13 @@ struct CameraScreen: View {
                 .foregroundStyle(Palette.acc)
             Text(cam.subject ?? (cam.mode == .auto ? Photographer.named(settings.photographer).title : cam.mode.rawValue))
                 .lineLimit(1)
-            Rectangle().fill(Palette.ink.opacity(0.3)).frame(width: 1, height: 14)
-            Text(state)
-                .monospacedDigit()
-                .foregroundStyle(ready ? Palette.acc : Palette.sec)
-                .contentTransition(.numericText())
+            if state != "–" {
+                Rectangle().fill(Palette.ink.opacity(0.3)).frame(width: 1, height: 14)
+                Text(state)
+                    .monospacedDigit()
+                    .foregroundStyle(ready ? Palette.acc : Palette.sec)
+                    .contentTransition(.numericText())
+            }
         }
         .font(.system(size: 14, weight: .medium))
         .foregroundStyle(Palette.ink)
@@ -644,7 +651,7 @@ struct CameraScreen: View {
             if cam.denied {
                 deniedView
             } else if let r = cam.renderer {
-                MetalViewfinder(renderer: r, plan: cam.plan, showLevel: cam.upright && settings.showLevel && hud,
+                MetalViewfinder(renderer: r, plan: cam.plan, showLevel: cam.upright && settings.showLevel && hud && cam.guide != .guiding && cam.guide != .reached && cam.guide != .scanning,
                                 grade: cam.grade, scanning: cam.guide == .scanning, aligned: cam.aligned,
                                 grid: gridIndex, peaking: peakingOn, peakColor: peakColor,
                                 zebra: settings.zebra, zebraLevel: settings.zebraLevel, falseColor: settings.falseColor,
@@ -823,10 +830,10 @@ struct CameraScreen: View {
                 if cam.mode.guided && !cam.mode.isVideo && !showFilters {
                     HStack(spacing: 8) {
                         if cam.guide == .guiding && cam.variantCount > 1 {
-                            finderButton("rectangle.2.swap", "Variante \(cam.variantIndex + 1) von \(cam.variantCount)") { cam.nextVariant() }
+                            finderButton("rectangle.2.swap", cam.held == 0 ? "Variante \(cam.variantIndex + 1) von \(cam.variantCount)" : "") { cam.nextVariant() }
                         }
                         if cam.guide == .reached {
-                            finderButton("plus.magnifyingglass", "Näher ran") { cam.scan() }
+                            finderButton("plus.magnifyingglass", cam.held == 0 ? "Näher ran" : "") { cam.scan() }
                         }
                     }
                 }
@@ -1018,7 +1025,7 @@ struct CameraScreen: View {
         Button(action: action) {
             HStack(spacing: 6) {
                 Image(systemName: symbol).font(.system(size: 13, weight: .medium)).turned(cam.held)
-                Text(title).font(.system(size: 13, weight: .semibold)).monospacedDigit()
+                if !title.isEmpty { Text(title).font(.system(size: 13, weight: .semibold)).monospacedDigit() }
             }
             .foregroundStyle(Palette.ink)
             .padding(.horizontal, 14)
@@ -1343,7 +1350,7 @@ struct CameraScreen: View {
                     roundAction("xmark", tint: Palette.s2, fg: Palette.ink) { cam.clearFrame() }
                         .accessibilityLabel("Eigenen Rahmen entfernen")
                 } else if (cam.mode.guided || cam.mode == .macro) && !cam.videoRecording {
-                    roundAction(cam.guide == .guiding || cam.guide == .weak || cam.guide == .lost ? "arrow.clockwise" : "sparkles",
+                    roundAction(cam.guide == .guiding || cam.guide == .weak || cam.guide == .lost ? "arrow.clockwise" : "viewfinder",
                                 tint: Palette.acc.opacity(cam.guide == .scanning ? 0.5 : 0.22), fg: Palette.acc) { cam.scan() }
                         .accessibilityLabel("Szene scannen")
                 } else if cam.mode == .pose {

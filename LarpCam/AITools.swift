@@ -236,7 +236,8 @@ enum AITools {
             }
         }
         let needsSubject = p.background != .keep || p.aiBlur > 0
-        if needsSubject, let masks, let sub = subjectMask(masks, selected: p.selected) {
+        // Leere Maske (kein Motiv gefunden): nichts freistellen, sonst verschwimmt das ganze Bild
+        if needsSubject, let masks, let sub = subjectMask(masks, selected: p.selected), Merge.meanLuma(sub) > 0.008 {
             let mk = scaled(sub, to: e.size).transformed(by: CGAffineTransform(translationX: e.minX, y: e.minY))
             if p.aiBlur > 0 {
                 var inv = mk.applyingFilter("CIColorInvert").clampedToExtent().applyingGaussianBlur(sigma: m * 0.004).cropped(to: e)
@@ -286,20 +287,22 @@ enum AITools {
         func placed(_ i: CIImage) -> CIImage {
             scaled(Composer.origin(i), to: e.size).transformed(by: CGAffineTransform(translationX: e.minX, y: e.minY))
         }
-        let subject = masks.flatMap { subjectMask($0, selected: p.selected) }.map(placed)
+        let subject = masks.flatMap { subjectMask($0, selected: p.selected) }.map(placed).flatMap { Merge.meanLuma($0) > 0.008 ? $0 : nil }
         let near = (masks?.depth.map(placed) ?? subject)?.clampedToExtent().applyingGaussianBlur(sigma: m * 0.006).cropped(to: e)
         if let f = p.flash, f > 0, let near {
             // Abfall wie bei echtem Blitz: steil hinter dem Motiv
             let fall = near.applyingFilter("CIGammaAdjust", parameters: ["inputPower": 1.6]).cropped(to: e)
             let lit = img.applyingFilter("CIExposureAdjust", parameters: [kCIInputEVKey: 0.75 * f])
                 .applyingFilter("CIHighlightShadowAdjust", parameters: ["inputHighlightAmount": 1 - 0.35 * f, "inputShadowAmount": 0.35 * f]).cropped(to: e)
-            let dark = img.applyingFilter("CIExposureAdjust", parameters: [kCIInputEVKey: -1.3 * f]).cropped(to: e)
+            let dark = img.applyingFilter("CIExposureAdjust", parameters: [kCIInputEVKey: -0.95 * f]).cropped(to: e)
             img = lit.applyingFilter("CIBlendWithMask", parameters: [kCIInputBackgroundImageKey: dark, kCIInputMaskImageKey: fall]).cropped(to: e)
         }
         if let h = p.haze, h > 0, let depth = masks?.depth.map(placed) {
-            let far = depth.applyingFilter("CIColorInvert").applyingFilter("CIColorMatrix", parameters: [
-                "inputRVector": CIVector(x: 0.8 * h, y: 0, z: 0, w: 0), "inputGVector": CIVector(x: 0, y: 0.8 * h, z: 0, w: 0),
-                "inputBVector": CIVector(x: 0, y: 0, z: 0.8 * h, w: 0)
+            // quadratisch: Nahes bleibt klar, erst die Ferne verschwindet
+            let far = depth.applyingFilter("CIColorInvert").applyingFilter("CIGammaAdjust", parameters: ["inputPower": 2.2])
+                .applyingFilter("CIColorMatrix", parameters: [
+                "inputRVector": CIVector(x: 0.42 * h, y: 0, z: 0, w: 0), "inputGVector": CIVector(x: 0, y: 0.42 * h, z: 0, w: 0),
+                "inputBVector": CIVector(x: 0, y: 0, z: 0.42 * h, w: 0)
             ]).clampedToExtent().applyingGaussianBlur(sigma: m * 0.012).cropped(to: e)
             let fog = CIImage(color: CIColor(red: 0.86, green: 0.88, blue: 0.9)).cropped(to: e)
             img = fog.applyingFilter("CIBlendWithMask", parameters: [kCIInputBackgroundImageKey: img, kCIInputMaskImageKey: far]).cropped(to: e)

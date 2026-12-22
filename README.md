@@ -12,7 +12,7 @@ Private Experiment: eine iOS-Kamera, die den Bildausschnitt findet, dich hinfüh
 4. **Führung:** gelber Rahmen, am Motiv verankert, mit Bewegungssensor. Mittig gehalten zoomt die Kamera, vibriert und löst aus, bei Menschen erst mit offenen Augen.
 5. **Entwickler:** Belichtung, Weißabgleich und Tonwerte, dann Farbe oder Schwarzweiß nach der Farbigkeit (Hasler und Süsstrunk), dann ein ruhiger Look. Hauttöne werden geschützt, dunkle Bilder vor dem Korn entrauscht.
 6. **Look-Vorschläge:** Nach dem Scan zeigt der Sucher live bis zu vier passende Looks mit Begründung. Der gewählte Look geht so ins Foto.
-7. **KI-Fotografen:** Porträt, Landschaft, Street, Food, Minimal und Analog bevorzugen andere Ausschnitte und Looks. Ein angetipptes Motiv hat Vorrang.
+7. **KI-Fotografen:** Paparazzo, Naturfilmer, Reporter, Foodblogger, Architekt und Flohmarktkamera bevorzugen andere Ausschnitte und Looks. Ein angetipptes Motiv hat Vorrang.
 8. **KI-Retusche:** neues Licht (Blitz, Gegenlicht, Nebel und mehr) aus Tiefe und Motivmaske, als neues Foto. Gesichter und Formen bleiben unverändert.
 9. **Lernen:** Jede Korrektur am Zuschnitt verschiebt einen kleinen, begrenzten Bonus zur GAIC-Wertung (paarweises Lernen auf dem Gerät).
 

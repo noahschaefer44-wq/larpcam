@@ -188,6 +188,7 @@ struct FilterStrip: View {
                         }
                         .padding(.horizontal, 12)
                     }
+                    .mask(EdgeFade())
                     .onAppear {
                         if let id = cam.grade.lut, let l = store.info(id) { category = l.category }
                         proxy.scrollTo(category, anchor: .center)
