@@ -1,6 +1,7 @@
 import XCTest
 import CoreImage
 import UIKit
+import SwiftUI
 @testable import LarpCam
 
 /// Prüft die Bildbearbeitung ohne Kamera im Simulator: Editor, Looks, LUTs, KI-Modelle.
@@ -229,7 +230,7 @@ import AVFoundation
 final class VideoTests: XCTestCase {
     func testRecorderWritesClipWithFXAndSlowmo() throws {
         let fx = VideoFX()
-        fx.setLook(.warm, lut: nil)
+        fx.setGrade(Grade(recipe: "Honig"))
         fx.bars = true
         fx.follow = true
         fx.setSubject(CGRect(x: 0.6, y: 0.3, width: 0.2, height: 0.2))
@@ -329,7 +330,9 @@ final class CoreTests: XCTestCase {
         var t = CACurrentMediaTime()
         _ = ColorEngine.cube(p)
         print("DEV Farbwürfel \(Int((CACurrentMediaTime() - t) * 1000)) ms")
-        let big = CIImage(image: PipelineTests.sample(3000, 4000))!
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("gross.jpg")
+        try? PipelineTests.sample(6000, 8000).jpegData(compressionQuality: 0.9)?.write(to: file)
+        let big = CIImage(contentsOf: file)!
         let lazyProxy = Composer.downscaled(big, maxSide: 1600), baked = Composer.baked(lazyProxy)
         for (name, img) in [("bisher", lazyProxy), ("fest", baked)] {
             _ = Composer.ctx.createCGImage(Develop.tone(img, p, auto: []), from: img.extent)
@@ -472,6 +475,144 @@ final class DevelopGalleryTests: XCTestCase {
                 }
             }
             try sheet.jpegData(compressionQuality: 0.85)?.write(to: out.appendingPathComponent(n + ".jpg"))
+        }
+    }
+}
+
+/// Filter, Vorschläge, Retusche und Bildschirmfotos der Kamera
+final class StudioTests: XCTestCase {
+    static let out = URL(fileURLWithPath: "/tmp/larpcam-looks")
+
+    static func photo(_ n: String, _ side: CGFloat = 900) -> CIImage? {
+        Bundle(for: StudioTests.self).url(forResource: n, withExtension: "jpg").flatMap { CIImage(contentsOf: $0) }
+            .map { Composer.fixed($0, maxSide: side) }
+    }
+
+    func testGradeAmount() throws {
+        let img = try XCTUnwrap(StudioTests.photo("fruits", 300))
+        let base = PipelineTests.stats(img)
+        for key in ["r:Mono", "l:" + (LUTStore.shared.all.first?.id ?? "")] {
+            var g = try XCTUnwrap(Grade(key: key))
+            func diff(_ a: Double) -> Float {
+                g.amount = a
+                let s = PipelineTests.stats(g.apply(to: img))
+                return abs(s.r - base.r) + abs(s.g - base.g) + abs(s.b - base.b)
+            }
+            let none = diff(0), half = diff(0.5), full = diff(1)
+            print("DEV Stärke \(key): 0 → \(none), 50 → \(half), 100 → \(full)")
+            XCTAssertLessThan(none, 0.03)
+            XCTAssertGreaterThan(full, half)
+        }
+    }
+
+    func testPicksHaveReasons() throws {
+        for n in ["zimmer", "fruits", "building", "home"] {
+            let img = try XCTUnwrap(StudioTests.photo(n))
+            for who in Photographer.all {
+                let p = LookPicker.picks(for: img, ai: nil, photographer: who, style: .natural)
+                XCTAssertGreaterThanOrEqual(p.count, 2)
+                XCTAssertEqual(Set(p.map(\.id)).count, p.count)
+                XCTAssertTrue(p.allSatisfy { $0.thumb != nil && !$0.reason.isEmpty })
+                if who.id == "all" { print("DEV Vorschläge \(n): " + p.map { "\($0.title) (\($0.reason))" }.joined(separator: " | ")) }
+            }
+        }
+    }
+
+    /// Der im Sucher gewählte Look muss auch im Foto landen, eine eigene LUT ebenso
+    func testPickedLookSurvivesDevelop() throws {
+        let img = try XCTUnwrap(StudioTests.photo("fruits"))
+        var p = EditParams()
+        p.pickedLook = "Hafen"; p.pickedAmount = 1
+        XCTAssertEqual(AutoRecipe.apply(to: &p, image: img, style: .natural).name, "Hafen")
+        XCTAssertEqual(p.recipe, "Hafen")
+        var q = EditParams()
+        q.lut = LUTStore.shared.all.first?.id
+        _ = AutoRecipe.apply(to: &q, image: img, style: .natural)
+        XCTAssertEqual(q.lut, LUTStore.shared.all.first?.id)
+    }
+
+    func testPhotographerChangesFrame() {
+        let s = CGRect(x: 0.4, y: 0.4, width: 0.2, height: 0.2)
+        let tight = CGRect(x: 0.35, y: 0.35, width: 0.3, height: 0.3), wide = CGRect(x: 0, y: 0, width: 1, height: 1)
+        let food = Photographer.named("food"), minimal = Photographer.named("minimal")
+        XCTAssertGreaterThan(food.bonus(tight, subject: s), food.bonus(wide, subject: s))
+        XCTAssertGreaterThan(minimal.bonus(wide, subject: s), minimal.bonus(tight, subject: s))
+        XCTAssertLessThan(Photographer.named("land").bonus(tight, subject: s), 0)
+    }
+
+    func testRetouchGallery() throws {
+        try? FileManager.default.createDirectory(at: StudioTests.out, withIntermediateDirectories: true)
+        for n in ["zimmer", "home"] {
+            let img = try XCTUnwrap(StudioTests.photo(n, 480))
+            var masks = AITools.masks(for: img)
+            AITools.addDepth(&masks, image: img)
+            print("DEV Retusche \(n): Tiefe \(masks.depth != nil), Himmel \(masks.sky != nil), Motive \(masks.instances.count)")
+            var base = EditParams()
+            base.freeAspect = true
+            _ = AutoRecipe.apply(to: &base, image: img, style: .natural)
+            base.frame = .plain
+            var tiles: [(String, CGImage)] = [("Vorher", try XCTUnwrap(Composer.ctx.createCGImage(img, from: img.extent)))]
+            for r in RetouchPreset.all {
+                let cg = try XCTUnwrap(RetouchPreset.render(img, r.params(from: base), masks: masks))
+                XCTAssertEqual(CGFloat(cg.width), img.extent.width, accuracy: 2)
+                let m = PipelineTests.stats(CIImage(cgImage: cg)).mean
+                XCTAssertGreaterThan(m, 0.02, r.id); XCTAssertLessThan(m, 0.93, r.id)
+                tiles.append((r.id, cg))
+            }
+            let tw: CGFloat = 300, th = tw * img.extent.height / img.extent.width, cols = 4, rows = (tiles.count + 3) / 4
+            let fmt = UIGraphicsImageRendererFormat(); fmt.scale = 1
+            let sheet = UIGraphicsImageRenderer(size: CGSize(width: CGFloat(cols) * tw, height: CGFloat(rows) * (th + 24)), format: fmt).image { _ in
+                for (i, t) in tiles.enumerated() {
+                    let x = CGFloat(i % cols) * tw, y = CGFloat(i / cols) * (th + 24)
+                    UIImage(cgImage: t.1).draw(in: CGRect(x: x + 2, y: y + 2, width: tw - 4, height: th - 4))
+                    (t.0 as NSString).draw(at: CGPoint(x: x + 4, y: y + th + 2), withAttributes: [.font: UIFont.systemFont(ofSize: 14, weight: .semibold), .foregroundColor: UIColor.white])
+                }
+            }
+            try sheet.jpegData(compressionQuality: 0.85)?.write(to: StudioTests.out.appendingPathComponent("retusche-\(n).jpg"))
+        }
+    }
+
+    /// Bildschirmfotos der Kamera in den wichtigsten Zuständen, zum Ansehen
+    @MainActor
+    func testScreens() throws {
+        try? FileManager.default.createDirectory(at: StudioTests.out, withIntermediateDirectories: true)
+        let still = try XCTUnwrap(StudioTests.photo("zimmer", 1200))
+        CameraModel.staged = true
+        CameraModel.stagedImage = still
+        defer { CameraModel.staged = false; CameraModel.stagedImage = nil }
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        func shot(_ name: String, filters: Bool = false, _ setup: (CameraModel) -> Void) throws {
+            let cam = CameraModel()
+            setup(cam)
+            cam.renderer?.push(still)
+            let w = UIWindow(windowScene: scene)
+            w.overrideUserInterfaceStyle = .dark
+            w.rootViewController = UIHostingController(rootView: CameraScreen(cam: cam, filters: filters).preferredColorScheme(.dark))
+            w.makeKeyAndVisible()
+            for _ in 0..<12 {
+                cam.renderer?.push(still)
+                RunLoop.main.run(until: Date().addingTimeInterval(0.15))
+            }
+            let img = UIGraphicsImageRenderer(bounds: w.bounds).image { _ in w.drawHierarchy(in: w.bounds, afterScreenUpdates: true) }
+            try img.pngData()?.write(to: StudioTests.out.appendingPathComponent("ui-\(name).png"))
+            w.isHidden = true
+        }
+        let picks = LookPicker.picks(for: still, ai: nil, photographer: Photographer.all[0], style: .natural)
+        let frame = CGRect(x: 0.3, y: 0.28, width: 0.6, height: 0.6)
+        try shot("1-start") { _ in }
+        try shot("2-scan") { $0.guide = .scanning }
+        try shot("3-fuehren") { c in
+            c.guide = .guiding; c.plan = c.guidePlan(frame); c.picks = picks; c.grade = picks[0].grade
+            c.variantCount = 3; c.scanHint = "Lampe nach rechts, für mehr Ruhe"
+        }
+        try shot("4-ziel") { c in
+            c.guide = .reached; c.plan = c.guidePlan(Composer.full); c.picks = picks; c.grade = picks[0].grade; c.aligned = true
+            c.note = "\(picks[0].title): \(picks[0].reason)"
+        }
+        try shot("5-filter", filters: true) { $0.grade = Grade(recipe: "Kino", amount: 0.7) }
+        try shot("6-quer") { c in
+            c.stage(held: -1); c.guide = .guiding; c.plan = c.guidePlan(frame); c.picks = picks; c.variantCount = 2
+            c.scanHint = "Näher ran, der Rand lenkt ab"
         }
     }
 }

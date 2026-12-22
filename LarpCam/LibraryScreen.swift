@@ -1,5 +1,6 @@
 import SwiftUI
 import AVFoundation
+import PhotosUI
 
 /// Eigene Bibliothek: jedes Foto mit seiner Bearbeitung, jederzeit neu bearbeitbar
 struct LibraryScreen: View {
@@ -8,6 +9,23 @@ struct LibraryScreen: View {
     @State private var open: LibraryItem?
     @State private var about = false
     @State private var autoEdit = false
+    @State private var picked: [PhotosPickerItem] = []
+    @State private var importing = false
+    @State private var retouch: LibraryItem?
+    @State private var filter = "Alle"
+
+    private var shown: [LibraryItem] {
+        switch filter {
+        case "Retusche": return store.items.filter { $0.mode == RetouchPreset.mode }
+        case "Videos": return store.items.filter(\.isVideo)
+        default: return store.items
+        }
+    }
+
+    /// Reiter nur, wenn es auch etwas darin gibt
+    private var filters: [String] {
+        ["Alle"] + (store.items.contains { $0.mode == RetouchPreset.mode } ? ["Retusche"] : []) + (store.items.contains(where: \.isVideo) ? ["Videos"] : [])
+    }
 
     private let columns = [GridItem(.flexible(), spacing: 2), GridItem(.flexible(), spacing: 2), GridItem(.flexible(), spacing: 2)]
 
@@ -25,6 +43,21 @@ struct LibraryScreen: View {
                         .foregroundStyle(Palette.mut)
                 }
                 Spacer()
+                PhotosPicker(selection: $picked, maxSelectionCount: 20, matching: .images) {
+                    Group {
+                        if importing { ProgressView().controlSize(.small).tint(Palette.ink) } else {
+                            Image(systemName: "square.and.arrow.down").font(.system(size: 17, weight: .medium)).foregroundStyle(Palette.ink)
+                        }
+                    }
+                    .frame(width: 40, height: 40)
+                }
+                .glass(Circle())
+                .disabled(importing)
+                .accessibilityLabel("Aus Fotos importieren")
+                if let first = store.items.first(where: { !$0.isVideo && !$0.developing }) {
+                    GlassIcon(symbol: "wand.and.stars", size: 40) { retouch = first }
+                        .accessibilityLabel("KI-Retusche")
+                }
                 if store.items.contains(where: \.isVideo) {
                     GlassIcon(symbol: "scissors", size: 40) { autoEdit = true }
                         .accessibilityLabel("Auto-Edit")
@@ -61,6 +94,15 @@ struct LibraryScreen: View {
                 .padding(.bottom, 12)
             }
 
+            if filters.count > 1 {
+                Picker("Ansicht", selection: $filter) {
+                    ForEach(filters, id: \.self) { Text($0).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .padding(.horizontal, 20)
+                .padding(.bottom, 12)
+            }
+
             if store.items.isEmpty {
                 Spacer()
                 VStack(spacing: 12) {
@@ -78,7 +120,7 @@ struct LibraryScreen: View {
             } else {
                 ScrollView {
                     LazyVGrid(columns: columns, spacing: 2) {
-                        ForEach(store.items) { item in
+                        ForEach(shown) { item in
                             Button { if !item.developing { open = item } } label: {
                                 Color.clear
                                     .aspectRatio(1, contentMode: .fit)
@@ -131,6 +173,9 @@ struct LibraryScreen: View {
                             }
                             .buttonStyle(.plain)
                             .contextMenu {
+                                if !item.isVideo && !item.developing {
+                                    Button { retouch = item } label: { Label("KI-Retusche", systemImage: "wand.and.stars") }
+                                }
                                 Button(role: .destructive) { store.delete(item) } label: {
                                     Label("Löschen", systemImage: "trash")
                                 }
@@ -142,6 +187,14 @@ struct LibraryScreen: View {
         }
         .background(Palette.bg.ignoresSafeArea())
         .task { await rateMissing() }
+        .onChange(of: filters) { _, f in if !f.contains(filter) { filter = "Alle" } }
+        .onChange(of: picked) { _, items in if !items.isEmpty { importPhotos(items) } }
+        .sheet(item: $retouch) { item in
+            RetouchSheet(item: item) { made in
+                retouch = nil
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { open = made }
+            }
+        }
         .sheet(isPresented: $autoEdit) {
             AutoEditSheet { item in
                 autoEdit = false
@@ -158,11 +211,34 @@ struct LibraryScreen: View {
         }
     }
 
+    /// Fotos aus der Mediathek: Original kopieren, Seitenverhältnis behalten. Ein einzelnes Bild öffnet gleich den Editor.
+    private func importPhotos(_ items: [PhotosPickerItem]) {
+        importing = true
+        Task.detached(priority: .userInitiated) {
+            var made: [LibraryItem] = []
+            for it in items {
+                guard let data = try? await it.loadTransferable(type: Data.self), let img = CIImage(data: data) else { continue }
+                var p = EditParams()
+                p.freeAspect = true
+                p.info = ShotInfo(properties: img.properties, date: Date())
+                let ext = it.supportedContentTypes.compactMap(\.preferredFilenameExtension).first ?? "jpg"
+                made.append(LibraryStore.shared.add(original: data, raw: ext.lowercased() == "dng", processed: nil, params: p, ext: ext, mode: "Import"))
+            }
+            let done = made
+            await MainActor.run {
+                importing = false
+                picked = []
+                if done.count == 1 { open = done[0] }
+            }
+        }
+    }
+
     /// Wertung für Abzeichen nachtragen, aus dem Vorschaubild
     private func rateMissing() async {
         for item in store.items where item.score == nil && !item.developing && !item.isVideo {
             guard let cg = store.thumbs[item.id]?.cgImage, let r = await Aesthetics.evaluate(cg) else { continue }
-            var it = item
+            // aktueller Stand: das Foto kann inzwischen bearbeitet oder gelöscht sein
+            guard var it = store.items.first(where: { $0.id == item.id }) else { continue }
             it.score = r.score
             store.save(it)
         }

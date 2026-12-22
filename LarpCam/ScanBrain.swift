@@ -53,7 +53,8 @@ enum ScanBrain {
 
     /// GAIC-Bewertung aller Ausschnitte mit den Regeln. Mehrere Bilder werden gemittelt, damit ein
     /// kurzes Wackeln den Vorschlag nicht kippt. Dazu: dein gelernter Geschmack und die Horizont-Regel.
-    static func rank(_ image: CIImage, features: [GAIC.Features], subjects: [Subject], avoid: [CGRect] = []) -> (cands: [Candidate], full: Float, spread: Float, ms: Double)? {
+    static func rank(_ image: CIImage, features: [GAIC.Features], subjects: [Subject], avoid: [CGRect] = [],
+                     photographer: Photographer = Photographer.all[0]) -> (cands: [Candidate], full: Float, spread: Float, ms: Double)? {
         let t0 = CACurrentMediaTime()
         let ar = image.extent.width / max(image.extent.height, 1)
         // gleiches Seitenverhältnis wie der Sucher: ganzes Bild bis gut doppelter Zoom
@@ -91,6 +92,7 @@ enum ScanBrain {
             // Hauptmotiv dieses Ausschnitts: Menschen vor Objekten, dann nah und groß
             let main = keeps.max { a, b in weight(subjects[a]) < weight(subjects[b]) }
             var total = s + CropTaste.bonus(r, subject: main.map { subjects[$0].box }) * max(1, spread / 0.1)
+            total += photographer.bonus(r, subject: main.map { subjects[$0].box }) * spread
             if let h = horizon {
                 // Horizont nicht durch die Mitte, lieber auf ein Drittel
                 let y = (h - r.minY) / r.height
@@ -180,6 +182,18 @@ enum ScanBrain {
     static func contested(_ ranked: (cands: [Candidate], full: Float, spread: Float, ms: Double)) -> Bool {
         guard let best = ranked.cands.max(by: { $0.score < $1.score }) else { return false }
         return ranked.cands.contains { $0.subject != nil && $0.subject != best.subject && $0.score >= best.score - 0.5 * ranked.spread }
+    }
+
+    /// Weitere gute Rahmen, die sich vom gewählten deutlich unterscheiden
+    static func variants(_ ranked: (cands: [Candidate], full: Float, spread: Float, ms: Double), chosen: CGRect, limit: Int = 2) -> [Candidate] {
+        var out: [Candidate] = []
+        for c in ranked.cands.sorted(by: { $0.score > $1.score }) {
+            guard c.score > ranked.full, c.rect.width < 0.999 else { continue }
+            if SceneAnalyzer.iou(c.rect, chosen) > 0.55 || out.contains(where: { SceneAnalyzer.iou($0.rect, c.rect) > 0.55 }) { continue }
+            out.append(c)
+            if out.count == limit { break }
+        }
+        return out
     }
 
     /// Hinweis ohne Sprachmodell, aus Geometrie und Motivname

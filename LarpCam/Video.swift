@@ -31,7 +31,7 @@ struct VideoQuality: Hashable, Identifiable {
 final class VideoFX {
     private let lock = NSLock()
     private var lut: CIFilter?
-    private var lutKey = ""
+    private var grade = Grade.none
     /// Kinobalken 2,39:1, wenn das iPhone quer gehalten wird
     var bars = false
     var follow = false
@@ -41,12 +41,11 @@ final class VideoFX {
     /// Bildhöhe bei 2,39:1 als Anteil von 16:9
     static let cinemaShare: CGFloat = (16.0 / 9.0) / 2.39
 
-    func setLook(_ look: FilmLook, lut id: String?) {
-        let key = "\(look.rawValue)|\(id ?? "")"
-        lock.lock(); defer { lock.unlock() }
-        guard key != lutKey else { return }
-        lutKey = key
-        lut = id.flatMap { LUTStore.shared.filter($0) } ?? look.filter()
+    func setGrade(_ g: Grade) {
+        lock.lock(); let same = g == grade; lock.unlock()
+        guard !same else { return }
+        let f = g.filter()
+        lock.lock(); grade = g; lut = f; lock.unlock()
     }
 
     func setSubject(_ r: CGRect?) {

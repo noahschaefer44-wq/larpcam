@@ -174,7 +174,7 @@ enum AutoRecipe {
     }
 
     /// Wählt Grundkorrektur und Look und schreibt beides in die Bearbeitung. Geometrie bleibt unverändert.
-    static func apply(to p: inout EditParams, image: CIImage, style: EditStyle) -> Result {
+    static func apply(to p: inout EditParams, image: CIImage, style: EditStyle, quiet: Bool = false) -> Result {
         let labels = classify(image)
         let st = measure(image)
         let faces = faceShare(image)
@@ -278,6 +278,7 @@ enum AutoRecipe {
         let last = AutoRecipe.last
         AutoRecipe.lastLock.unlock()
         var series = false
+        var picked = false
         if let l = last, Date().timeIntervalSince(l.time) < 90, !l.labels.isDisjoint(with: labelSet),
            abs(l.colorfulness - st.colorfulness) < 15, let same = LookRecipe.named(l.look), same.isMono == recipe.isMono {
             recipe = same
@@ -287,19 +288,36 @@ enum AutoRecipe {
             alt.grain = min(alt.grain, recipe.grain + 0.05)
             recipe = alt
         }
+        // Im Sucher gewählt: Der Fotograf hat das Bild schon mit diesem Look gesehen
+        if let name = p.pickedLook, let mine = LookRecipe.named(name) {
+            if mine.isMono != recipe.isMono { out.dev = base(st, lowKey: lowKey, mono: mine.isMono) }
+            recipe = mine.scaled(p.pickedAmount ?? 1)
+            series = false
+            picked = true
+        } else if p.lut != nil {
+            // Eigene LUT: nur Grundkorrektur, den Look macht die LUT
+            if recipe.isMono { out.dev = base(st, lowKey: lowKey, mono: false) }
+            recipe = LookRecipe.all[0]
+            picked = true
+        }
         // An Profi-Fotos angepasst: Farbe und Kontrast zum Ziel hin schieben, nicht darüber hinaus
         let tg = DevTargets.shared
-        if !recipe.isMono {
+        if !recipe.isMono && !picked {
             let colourGap = (tg.colorful - st.colorfulness) / max(tg.colorful, 1)
             recipe.vibrance += max(-0.12, min(0.1, colourGap * 0.15))
             if st.range < tg.range * 0.8 { recipe.levels = min(1, recipe.levels + 0.25) }
         }
         recipe.apply(to: &out)
-        if faces > 0.02 && !recipe.isMono { out.lookAmount = 0.8 }   // Porträts: Look etwas zurücknehmen
+        if let own = p.lut { out.lut = own; out.lutAmount = p.lutAmount }
+        out.pickedLook = p.pickedLook; out.pickedAmount = p.pickedAmount
+        out.flash = p.flash; out.sun = p.sun; out.haze = p.haze
+        if faces > 0.02 && !recipe.isMono && !picked { out.lookAmount = 0.8 }   // Porträts: Look etwas zurücknehmen
         if st.clipped > 0.004 { out.highlights = min(out.highlights, -0.15) }
-        AutoRecipe.lastLock.lock()
-        AutoRecipe.last = (Date(), recipe.name, labelSet, st.colorfulness)
-        AutoRecipe.lastLock.unlock()
+        if !quiet && !picked {
+            AutoRecipe.lastLock.lock()
+            AutoRecipe.last = (Date(), recipe.name, labelSet, st.colorfulness)
+            AutoRecipe.lastLock.unlock()
+        }
         // Haut schützen, wenn Gesichter im Bild sind
         if faces > 0.005 { out.skinProtect = 0.7 }
         // Dunkle Szenen oder hohe ISO: vor dem Korn entrauschen
@@ -307,7 +325,7 @@ enum AutoRecipe {
         if iso >= 800 || st.p50 < 0.18 { out.denoise = min(1, max(0.3, iso / 3200)) }
         out.autoLook = recipe.name
         out.autoLabels = labels.prefix(3).map { $0.0 }
-        if DevLog.enabled {
+        if DevLog.enabled && !quiet {
             var rec = DevLog.DevelopRecord()
             rec.labels = labels.prefix(6).map { "\($0.0) \(String(format: "%.2f", $0.1))" }
             rec.faces = faces
@@ -320,6 +338,6 @@ enum AutoRecipe {
         let frame = AppSettings.shared.developFrame
         if let f = FrameStyle(rawValue: frame), p.frame == .plain { out.frame = f }
         p = out
-        return Result(name: recipe.name, reason: why + aiNote)
+        return Result(name: recipe.name, reason: picked ? "Im Sucher gewählt: \(out.lut != nil ? "eigene LUT" : recipe.name)" : why + aiNote)
     }
 }

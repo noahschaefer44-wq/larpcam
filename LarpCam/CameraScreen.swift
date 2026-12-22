@@ -2,7 +2,7 @@ import SwiftUI
 import AVFoundation
 
 struct CameraScreen: View {
-    @StateObject private var cam = CameraModel()
+    @StateObject private var cam: CameraModel
     @ObservedObject private var settings = AppSettings.shared
     @AppStorage("devMode") private var devMode = false
     @State private var showSettings = false
@@ -13,6 +13,7 @@ struct CameraScreen: View {
     @State private var focusPoint: CGPoint?
     @State private var poseCategory = PoseLibrary.roles.first ?? "Model"
     @State private var showLUTs = false
+    @State private var showFilters: Bool
     @State private var hud = true
     @State private var showScanner = false
     @StateObject private var voice = VoiceTrigger()
@@ -28,6 +29,11 @@ struct CameraScreen: View {
     @State private var pickedPose = false
 
     private enum TopMenu { case format, exposure }
+
+    init(cam: @autoclosure @escaping () -> CameraModel = CameraModel(), filters: Bool = false) {
+        _cam = StateObject(wrappedValue: cam())
+        _showFilters = State(initialValue: filters)
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -52,7 +58,7 @@ struct CameraScreen: View {
             hintLine
                 .padding(.horizontal, 20)
                 .frame(height: 44)
-                .opacity(hud ? 1 : 0)
+                .opacity(hud && cam.held == 0 ? 1 : 0)
 
             Spacer(minLength: 0)
 
@@ -61,6 +67,10 @@ struct CameraScreen: View {
                     EmptyView()
                 } else if showControls {
                     controlsPanel
+                } else if showFilters {
+                    FilterStrip(cam: cam, close: { showFilters = false }, openList: { showLUTs = true })
+                } else if picksVisible && !showTools {
+                    PicksPanel(cam: cam) { showFilters = true }
                 } else if showTools {
                     ToolDock(tools: tools, open: $openTool)
                 } else {
@@ -70,9 +80,12 @@ struct CameraScreen: View {
             .transition(.opacity.combined(with: .move(edge: .bottom)))
             .onChange(of: cam.mode) { _, _ in openTool = nil }
 
-            modeSwitcher
-                .padding(.top, 8)
-                .opacity(hud ? 1 : 0)
+            // Filterleiste und Vorschläge brauchen den Platz der Modusleiste, sonst springt die Bildgröße
+            if !(showFilters || (picksVisible && !showTools && !showControls)) || cam.controlsFullscreen {
+                modeSwitcher
+                    .padding(.top, 8)
+                    .opacity(hud ? 1 : 0)
+            }
             bottomRow
                 .padding(.horizontal, 28)
                 .padding(.top, 12)
@@ -99,7 +112,6 @@ struct CameraScreen: View {
         .onChange(of: settings.voice) { _, _ in applyAmbient(true) }
         .onChange(of: settings.gps) { _, on in on ? LocationService.shared.start() : LocationService.shared.stop() }
         .onChange(of: showScanner) { _, open in open ? cam.pause() : cam.resume() }
-        .onChange(of: cam.look) { _, l in cam.fx.setLook(l, lut: cam.lut) }
         .alert("Deine Szene", isPresented: $ideaPrompt) {
             TextField("z. B. Kaffee holen als Agentenfilm", text: $idea)
             Button("Planen") {
@@ -113,7 +125,6 @@ struct CameraScreen: View {
         } message: {
             Text("LarpCam schreibt eine Shotliste dazu")
         }
-        .onChange(of: cam.lut) { _, id in cam.fx.setLook(cam.look, lut: id) }
         .fullScreenCover(item: $cam.lastClipOpen) { item in
             VideoScreen(item: item) { cam.lastClipOpen = nil }
         }
@@ -144,8 +155,10 @@ struct CameraScreen: View {
         }
         .animation(.easeOut(duration: 0.2), value: menu)
         .animation(.easeOut(duration: 0.2), value: showTools)
+        .animation(.easeOut(duration: 0.2), value: showFilters)
+        .animation(.easeOut(duration: 0.2), value: picksVisible)
         .sheet(isPresented: $showLUTs) {
-            LUTList(selected: $cam.lut)
+            LUTList(selected: Binding(get: { cam.grade.lut }, set: { cam.grade = $0.map { Grade(lut: $0) } ?? .none }))
         }
         .animation(.easeOut(duration: 0.2), value: showControls)
         .animation(.easeOut(duration: 0.2), value: cam.mode)
@@ -189,7 +202,7 @@ struct CameraScreen: View {
                            _ action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 6) {
-                if let symbol { Image(systemName: symbol).font(.system(size: 17, weight: .regular)) }
+                if let symbol { Image(systemName: symbol).font(.system(size: 17, weight: .regular)).turned(cam.held) }
                 if let text {
                     Text(text)
                         .font(.system(size: 16, weight: .semibold))
@@ -324,7 +337,10 @@ struct CameraScreen: View {
             return Fmt.score(cam.liveScore)
         }()
         return HStack(spacing: 8) {
-            Text(cam.subject ?? cam.mode.rawValue)
+            Image(systemName: Photographer.named(settings.photographer).icon)
+                .font(.system(size: 13))
+                .foregroundStyle(Palette.acc)
+            Text(cam.subject ?? (cam.mode == .auto ? Photographer.named(settings.photographer).title : cam.mode.rawValue))
                 .lineLimit(1)
             Rectangle().fill(Palette.ink.opacity(0.3)).frame(width: 1, height: 14)
             Text(state)
@@ -339,6 +355,27 @@ struct CameraScreen: View {
         .background(Color.black.opacity(0.55), in: Capsule())
         .animation(.easeOut(duration: 0.2), value: state)
         .animation(.easeOut(duration: 0.2), value: cam.subject)
+    }
+
+    private func noteText(_ t: String) -> some View {
+        Text(t)
+            .font(.system(size: 14, weight: .medium))
+            .foregroundStyle(Palette.ink)
+            .multilineTextAlignment(.center)
+            .lineLimit(3)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            .background(Color.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .frame(maxWidth: 300)
+            .allowsHitTesting(false)
+    }
+
+    /// Text der aktuellen Anweisung, für die gedrehte Anzeige
+    private var coachText: String {
+        switch coach {
+        case .text(let t), .scan(let t), .lens(_, let t), .zoom(let t), .exposure(let t), .done(let t): return t
+        }
     }
 
     /// Anweisung unter dem Sucher, tippbar wenn sie etwas auslöst
@@ -388,6 +425,10 @@ struct CameraScreen: View {
     /// Schnellzugriff wenn die Werkzeuge zu sind: Timer, Rollen, eigener Rahmen
     private var iconRow: some View {
         HStack(spacing: 8) {
+            if cam.mode != .disposable && cam.mode != .text && !cam.videoRecording {
+                rowIcon("camera.filters", label: cam.grade.isNone ? nil : cam.grade.title, on: !cam.grade.isNone) { showFilters = true }
+                    .accessibilityLabel("Filter")
+            }
             if !cam.mode.isVideo && cam.mode != .booth && cam.mode != .text {
                 rowIcon(cam.timer > 0 ? "timer" : "timer", label: cam.timer > 0 ? "\(cam.timer) s" : nil, on: cam.timer > 0) {
                     cam.timer = cam.timer == 0 ? 3 : cam.timer == 3 ? 10 : 0
@@ -410,7 +451,7 @@ struct CameraScreen: View {
     private func rowIcon(_ symbol: String, label: String? = nil, on: Bool, _ action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 6) {
-                Image(systemName: symbol).font(.system(size: 17))
+                Image(systemName: symbol).font(.system(size: 17)).turned(cam.held)
                 if let label {
                     Text(label)
                         .font(.system(size: 13, weight: .medium))
@@ -534,11 +575,8 @@ struct CameraScreen: View {
             }
         }
         if m != .disposable && m != .text {
-            t.append(Tool(id: "Look", icon: "camera.filters", value: cam.lut != nil ? "LUT" : cam.look.rawValue,
-                          active: cam.look != .natural || cam.lut != nil, kind: .choice(
-                FilmLook.allCases.map(\.rawValue) + ["Film-LUTs"], cam.lut != nil ? "Film-LUTs" : cam.look.rawValue, { s in
-                    if s == "Film-LUTs" { showLUTs = true } else if let l = FilmLook(rawValue: s) { cam.lut = nil; cam.look = l }
-                })))
+            t.append(Tool(id: "Filter", icon: "camera.filters", value: cam.grade.title, active: !cam.grade.isNone,
+                          kind: .action({ showTools = false; showFilters = true })))
             t.append(Tool(id: "Belichtung", icon: "plusminus.circle", value: Fmt.signed(Double(cam.bias)), active: abs(cam.bias) > 0.05,
                           kind: .slider(-2...2, Double(cam.bias), { Fmt.signed($0) }, { cam.setBias(Float(($0 * 10).rounded() / 10)) })))
             t.append(Tool(id: "Profi", icon: "slider.horizontal.3", active: cam.manual, kind: .action({ showControls = true })))
@@ -607,7 +645,7 @@ struct CameraScreen: View {
                 deniedView
             } else if let r = cam.renderer {
                 MetalViewfinder(renderer: r, plan: cam.plan, showLevel: cam.upright && settings.showLevel && hud,
-                                look: cam.look, lutID: cam.lut, aligned: cam.aligned,
+                                grade: cam.grade, scanning: cam.guide == .scanning, aligned: cam.aligned,
                                 grid: gridIndex, peaking: peakingOn, peakColor: peakColor,
                                 zebra: settings.zebra, zebraLevel: settings.zebraLevel, falseColor: settings.falseColor,
                                 fps: settings.dimUI ? 30 : 60)
@@ -622,6 +660,15 @@ struct CameraScreen: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                     .padding(.top, 44)
                     .padding(.leading, 6)
+            }
+
+            // Quer gehalten: Hinweis dort, wo beim Fotografieren oben ist, und lesbar gedreht
+            if cam.held != 0 && hud && !cam.denied {
+                noteText(cam.note ?? coachText)
+                    .fixedSize()
+                    .rotationEffect(.degrees(Double(-cam.held) * 90))
+                    .position(x: cam.held < 0 ? size.width - 36 : 36, y: size.height / 2)
+                    .allowsHitTesting(false)
             }
 
             if let first = cam.doubleFirst {
@@ -708,8 +755,19 @@ struct CameraScreen: View {
                     SceneCard(plan: plan, index: cam.sceneIndex, hint: cam.sceneHint,
                               progress: cam.videoRecording ? min(1, cam.videoTime / plan.shots[cam.sceneIndex].seconds) : nil,
                               skip: { cam.skipShot() }, cancel: { cam.cancelScene() })
-                } else if !cam.mode.isVideo && cam.mode.guided && (cam.guide != .idle || cam.subject != nil) {
-                    subjectPill
+                } else if !cam.mode.isVideo && cam.mode.guided && cam.held == 0 {
+                    Menu {
+                        Picker("KI-Fotograf", selection: $settings.photographer) {
+                            ForEach(Photographer.all) { p in
+                                Label { Text(p.title); Text(p.detail) } icon: { Image(systemName: p.icon) }.tag(p.id)
+                            }
+                        }
+                    } label: { subjectPill }
+                    .accessibilityLabel("KI-Fotograf wählen")
+                }
+                if let n = cam.note, cam.held == 0, cam.countdown == nil {
+                    noteText(n)
+                        .transition(.opacity.combined(with: .move(edge: .top)))
                 }
                 if let t = cam.toast {
                     Text(t)
@@ -762,6 +820,19 @@ struct CameraScreen: View {
                     .frame(height: 32)
                     .glass(Capsule())
                 }
+                if cam.mode.guided && !cam.mode.isVideo && !showFilters {
+                    HStack(spacing: 8) {
+                        if cam.guide == .guiding && cam.variantCount > 1 {
+                            finderButton("rectangle.2.swap", "Variante \(cam.variantIndex + 1) von \(cam.variantCount)") { cam.nextVariant() }
+                        }
+                        if cam.guide == .reached {
+                            finderButton("plus.magnifyingglass", "Näher ran") { cam.scan() }
+                        }
+                    }
+                }
+                if showFilters && !cam.grade.isNone {
+                    AmountSlider(amount: Binding(get: { cam.grade.amount }, set: { cam.grade.amount = $0 }))
+                } else {
                 HStack(spacing: 8) {
                     lensRow
                     if !cam.videoRecording {
@@ -777,6 +848,7 @@ struct CameraScreen: View {
                     }
                 }
                 .opacity(cam.videoRecording && settings.videoHUD == "Minimal" ? 0 : 1)
+                }
             }
             .padding(12)
             .opacity(cam.denied || !hud ? 0 : 1)
@@ -801,6 +873,11 @@ struct CameraScreen: View {
             if menu != nil { menu = nil; return }
             let p = CGPoint(x: v.location.x / size.width, y: v.location.y / size.height)
             cam.focusTap(at: p)
+            cam.markSubject(at: p)
+            if settings.tapShutter, !cam.mode.isVideo, cam.countdown == nil {
+                // kurz warten, bis Fokus und Belichtung auf dem Punkt sitzen
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { cam.trigger() }
+            }
             withAnimation(.easeOut(duration: 0.15)) { focusPoint = p }
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
                 withAnimation(.easeOut(duration: 0.3)) { if focusPoint == p { focusPoint = nil } }
@@ -937,6 +1014,21 @@ struct CameraScreen: View {
         .animation(.easeOut(duration: 0.2), value: label)
     }
 
+    private func finderButton(_ symbol: String, _ title: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Image(systemName: symbol).font(.system(size: 13, weight: .medium)).turned(cam.held)
+                Text(title).font(.system(size: 13, weight: .semibold)).monospacedDigit()
+            }
+            .foregroundStyle(Palette.ink)
+            .padding(.horizontal, 14)
+            .frame(height: 36)
+            .background(Color.black.opacity(0.5), in: Capsule())
+            .contentShape(Capsule())
+        }
+        .buttonStyle(PressStyle())
+    }
+
     private var lensRow: some View {
         HStack(spacing: 4) {
             let active = cam.lenses.last(where: { $0 <= cam.zoom + 0.05 }) ?? cam.lenses.first
@@ -947,6 +1039,7 @@ struct CameraScreen: View {
                         .font(.system(size: on ? 13 : 12, weight: .semibold))
                         .monospacedDigit()
                         .foregroundStyle(on ? Palette.acc : Palette.ink)
+                        .turned(cam.held)
                         .frame(width: on ? 40 : 32, height: on ? 40 : 32)
                         .background(Color.black.opacity(on ? 0.5 : 0.35), in: Circle())
                 }
@@ -1016,34 +1109,28 @@ struct CameraScreen: View {
     }
 
     private var lookRow: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                Button { showLUTs = true } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "camera.filters").font(.system(size: 13))
-                        Text(LUTStore.shared.info(cam.lut)?.name ?? "Film-LUTs")
-                            .lineLimit(1)
-                    }
-                    .font(.system(size: 14, weight: .medium))
-                    .foregroundStyle(cam.lut != nil ? Palette.onAcc : Palette.ink)
-                    .padding(.horizontal, 14)
-                    .frame(height: 36)
+        HStack(spacing: 12) {
+            Button { showControls = false; showFilters = true } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "camera.filters").font(.system(size: 13))
+                    Text(cam.grade.title).lineLimit(1)
                 }
-                .glass(Capsule(), tint: cam.lut != nil ? Palette.acc : nil)
-                ForEach(FilmLook.allCases) { l in
-                    let on = cam.look == l && cam.lut == nil
-                    Button { cam.look = l; cam.lut = nil } label: {
-                        Text(l.rawValue)
-                            .font(.system(size: 14, weight: .medium))
-                            .foregroundStyle(on ? Palette.onAcc : Palette.ink)
-                            .padding(.horizontal, 14)
-                            .frame(height: 36)
-                    }
-                    .glass(Capsule(), tint: on ? Palette.acc : nil)
-                }
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(cam.grade.isNone ? Palette.ink : Palette.acc)
+                .padding(.horizontal, 14)
+                .frame(height: 36)
             }
-            .padding(.horizontal, 16)
+            .glass(Capsule())
+            if !cam.grade.isNone {
+                Slider(value: Binding(get: { cam.grade.amount }, set: { cam.grade.amount = $0 }), in: 0...1).tint(Palette.acc)
+            }
         }
+        .padding(.horizontal, 24)
+    }
+
+    /// Vorschläge zeigen, solange die Führung zu ihnen gehört
+    private var picksVisible: Bool {
+        !cam.picks.isEmpty && cam.mode.guided && !cam.mode.isVideo && (cam.guide == .guiding || cam.guide == .reached || cam.guide == .idle)
     }
 
     @ViewBuilder
@@ -1195,6 +1282,7 @@ struct CameraScreen: View {
                 .frame(width: 48, height: 48)
                 .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Palette.line, lineWidth: 1))
+                .turned(cam.held)
             }
             .buttonStyle(PressStyle())
             .accessibilityLabel("Bibliothek")
@@ -1274,6 +1362,7 @@ struct CameraScreen: View {
             Image(systemName: symbol)
                 .font(.system(size: 19, weight: .medium))
                 .foregroundStyle(fg)
+                .turned(cam.held)
                 .frame(width: 52, height: 52)
                 .background(tint, in: Circle())
         }

@@ -86,6 +86,14 @@ final class AppSettings: ObservableObject {
     @Published var alsoPhotos: Bool { didSet { d.set(alsoPhotos, forKey: "alsoPhotos") } }
     @Published var keepRAW: Bool { didSet { d.set(keepRAW, forKey: "keepRAW") } }
     @Published var developFrame: String { didSet { d.set(developFrame, forKey: "developFrame") } }
+    @Published var photographer: String { didSet { d.set(photographer, forKey: "photographer") } }
+    @Published var lookPicks: Bool { didSet { d.set(lookPicks, forKey: "lookPicks") } }
+    @Published var tapSubject: Bool { didSet { d.set(tapSubject, forKey: "tapSubject") } }
+    @Published var tapShutter: Bool { didSet { d.set(tapShutter, forKey: "tapShutter") } }
+    /// „Editor“ oder „Kamera“
+    @Published var afterShot: String { didSet { d.set(afterShot, forKey: "afterShot") } }
+    /// Schlüssel der Lieblingsfilter, siehe Grade.key
+    @Published var favorites: [String] { didSet { d.set(favorites, forKey: "favoriteGrades") } }
     @Published var hintStyle: String { didSet { d.set(hintStyle, forKey: "hintStyle") } }
 
     init() {
@@ -98,7 +106,8 @@ final class AppSettings: ObservableObject {
                               "shutterSound": "System", "disposableDay": "", "disposableUsed": 0,
                               "voice": false, "rgbHistogram": true, "videoQuality": "2160p60", "videoHUD": "Standard",
                               "videoStab": true, "videoAudio": true, "videoFollow": true, "videoTips": true, "timelapseEvery": 15, "speedRamp": false, "scannedRecipe": "", "challengeDone": "",
-                              "captionStyle": "Editorial", "suggestPoses": true, "saveScan": true, "alsoPhotos": false, "keepRAW": true, "developFrame": "Daten", "hintStyle": "Mit Grund"])
+                              "captionStyle": "Editorial", "suggestPoses": true, "saveScan": true, "alsoPhotos": false, "keepRAW": true, "developFrame": "Daten", "hintStyle": "Mit Grund",
+                              "photographer": "all", "lookPicks": true, "tapSubject": true, "tapShutter": false, "afterShot": "Editor"])
         onboarded = d.bool(forKey: "onboarded")
         aiMode = AIMode(rawValue: d.string(forKey: "aiMode") ?? "") ?? .ensemble
         // Ab 3.1: Scan nur auf Knopfdruck, danach zoomt und löst LarpCam selbst aus
@@ -152,6 +161,12 @@ final class AppSettings: ObservableObject {
         keepRAW = d.bool(forKey: "keepRAW")
         developFrame = d.string(forKey: "developFrame") ?? "Daten"
         hintStyle = d.string(forKey: "hintStyle") ?? "Mit Grund"
+        photographer = d.string(forKey: "photographer") ?? "all"
+        lookPicks = d.bool(forKey: "lookPicks")
+        tapSubject = d.bool(forKey: "tapSubject")
+        tapShutter = d.bool(forKey: "tapShutter")
+        afterShot = d.string(forKey: "afterShot") ?? "Editor"
+        favorites = d.stringArray(forKey: "favoriteGrades") ?? []
     }
 
     /// Für Hintergrund-Threads: direkt aus UserDefaults
@@ -241,6 +256,21 @@ struct SettingsScreen: View {
                     }
                 } header: { Text("KI für die Bildwertung") } footer: {
                     Text("Motiv, Gesichter, Körperhaltung und Horizont erkennt immer Apples Vision. Alles läuft auf dem iPhone, kein Bild verlässt das Gerät.")
+                }
+
+                Section {
+                    Picker("KI-Fotograf", selection: $s.photographer) {
+                        ForEach(Photographer.all) { Text($0.title).tag($0.id) }
+                    }
+                    Toggle("Look nach dem Scan vorschlagen", isOn: $s.lookPicks)
+                    Toggle("Antippen legt das Motiv fest", isOn: $s.tapSubject)
+                    Toggle("Antippen löst aus", isOn: $s.tapShutter)
+                    Picker("Nach dem Foto", selection: $s.afterShot) {
+                        Text("Editor öffnen").tag("Editor")
+                        Text("In der Kamera bleiben").tag("Kamera")
+                    }
+                } header: { Text("KI-Fotograf") } footer: {
+                    Text("Der KI-Fotograf bestimmt, wie eng gerahmt wird und welche Looks zuerst kommen. Tippst du vor dem Scan auf ein Motiv, rahmt die KI genau dieses. Bleibst du in der Kamera, entwickelt LarpCam im Hintergrund.")
                 }
 
                 Section("Führung") {

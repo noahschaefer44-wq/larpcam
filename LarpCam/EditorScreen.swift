@@ -94,7 +94,7 @@ final class EditorModel: ObservableObject {
     private func geoKey(_ p: EditParams) -> String { "\(p.aspect.rawValue)\(p.crop)\(p.straighten)\(p.keystone ?? 0)" }
 
     private func needsMasks(_ p: EditParams) -> Bool {
-        p.background != .keep || p.aiBlur > 0 || p.sky != .none || !p.selected.isEmpty
+        p.background != .keep || p.aiBlur > 0 || p.sky != .none || !p.selected.isEmpty || p.relights
     }
 
     /// KI-Masken für den aktuellen Ausschnitt, bei Bedarf berechnet (läuft auf `queue`)
@@ -107,7 +107,7 @@ final class EditorModel: ObservableObject {
             let sky = masks?.sky != nil, count = masks?.instances.count ?? 0
             DispatchQueue.main.async { self.hasSky = sky; self.instanceCount = count }
         }
-        if p.aiBlur > 0, masks?.depth == nil, var mk = masks {
+        if p.needsDepth, masks?.depth == nil, var mk = masks {
             AITools.addDepth(&mk, image: geo)
             masks = mk
         }
@@ -253,6 +253,7 @@ final class EditorModel: ObservableObject {
         queue.async {
             guard let proxy = self.proxy else { return }
             var p = p0
+            p.pickedLook = nil; p.lut = nil   // neu entwickeln heißt: die Automatik darf wieder frei wählen
             let small = Composer.downscaled(proxy, maxSide: 600)
             let r = AutoRecipe.apply(to: &p, image: Develop.geometry(small, p), style: AppSettings.shared.editStyle)
             DispatchQueue.main.async {

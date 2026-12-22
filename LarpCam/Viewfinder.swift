@@ -15,6 +15,9 @@ struct OverlayUniforms: Equatable {
     var aligned: Float = 0
     var grid: Float = 0
     var turn: Float = 0
+    var scan: Float = -1
+    var sweep: Float = -1
+    var ring: Float = 0
 }
 
 /// Sucher auf der GPU: Kamerabild + 3D-LUT über Core Image auf Metal,
@@ -55,17 +58,19 @@ final class ViewfinderRenderer: NSObject, MTKViewDelegate {
     private let stripes = CIFilter(name: "CIStripesGenerator", parameters: [
         "inputColor0": CIColor(red: 1, green: 1, blue: 1), "inputColor1": CIColor(red: 0, green: 0, blue: 0, alpha: 0), "inputWidth": 6
     ])?.outputImage?.transformed(by: CGAffineTransform(rotationAngle: .pi / 4))
-    var look: FilmLook = .natural {
-        didSet { if look != oldValue { refreshLUT() } }
+    var grade = Grade.none {
+        didSet {
+            guard grade != oldValue else { return }
+            stale = true
+            lut = grade.filter()
+            // Streifen nur beim Wechsel des Filters, nicht beim Ziehen an der Stärke
+            if grade.key != oldValue.key { sweepStart = CACurrentMediaTime() }
+        }
     }
-    var lutID: String? {
-        didSet { if lutID != oldValue { refreshLUT() } }
-    }
-
-    private func refreshLUT() {
-        stale = true
-        lut = lutID.flatMap { LUTStore.shared.filter($0) } ?? look.filter()
-    }
+    private var sweepStart: Double?
+    /// Punkte über dem Bild, solange die KI sucht
+    var scanning = false { didSet { if scanning != oldValue { scanStart = scanning ? CACurrentMediaTime() : nil } } }
+    private var scanStart: Double?
 
     init?(device: MTLDevice) {
         guard let q = device.makeCommandQueue(),
@@ -111,6 +116,11 @@ final class ViewfinderRenderer: NSObject, MTKViewDelegate {
         let now = CACurrentMediaTime()
         let dt = min(0.1, now - lastDraw)
         lastDraw = now
+        u.scan = scanStart.map { Float(now - $0) } ?? -1
+        if let s = sweepStart {
+            let t = (now - s) / 0.55
+            if t >= 1 { sweepStart = nil } else { u.sweep = Float(t) }
+        }
         guard u.hasPlan > 0.5 else { shownCrop = nil; return }
         let goal = u.crop + SIMD4<Float>(motionOffset.x, motionOffset.y, 0, 0)
         if let s = shownCrop {
@@ -121,6 +131,9 @@ final class ViewfinderRenderer: NSObject, MTKViewDelegate {
             shownCrop = goal
         }
         u.crop = shownCrop!
+        // Ring nur, solange noch gezielt werden muss
+        let off = max(abs(u.crop.x + u.crop.z / 2 - 0.5), abs(u.crop.y + u.crop.w / 2 - 0.5))
+        u.ring = max(0, min(1, (off - 0.03) / 0.03))
     }
 
     /// Fokus-Peaking, Zebra und Falschfarben
@@ -229,8 +242,8 @@ struct MetalViewfinder: UIViewRepresentable {
     let renderer: ViewfinderRenderer
     let plan: Plan?
     let showLevel: Bool
-    let look: FilmLook
-    let lutID: String?
+    let grade: Grade
+    var scanning = false
     let aligned: Bool
     var grid: Int = 0
     var peaking = false
@@ -272,7 +285,7 @@ struct MetalViewfinder: UIViewRepresentable {
         renderer.zebraLevel = zebraLevel
         renderer.falseColor = falseColor
         if uiView.preferredFramesPerSecond != fps { uiView.preferredFramesPerSecond = fps }
-        renderer.look = look
-        renderer.lutID = lutID
+        renderer.grade = grade
+        renderer.scanning = scanning
     }
 }
