@@ -98,10 +98,13 @@ struct StoryForItem: View {
     var body: some View {
         StorySheet(songs: songs, render: {
             // erst laden und entwickeln lassen
-            for _ in 0..<100 where m.original == nil || m.analyzing { try? await Task.sleep(for: .milliseconds(100)) }
+            for _ in 0..<150 {
+                if m.original != nil && !m.analyzing { break }
+                try? await Task.sleep(for: .milliseconds(100))
+            }
             return await m.storyImage()
         })
-        .onAppear { m.load() }
+        .onAppear { m.load(thumbs: false) }
         .task(id: m.original == nil) {
             guard let img = m.original.flatMap({ CIImage(image: $0) }) else { return }
             await songs.load(img, date: item.created)

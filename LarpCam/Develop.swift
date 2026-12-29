@@ -404,7 +404,8 @@ enum FrameComposer {
             .transformed(by: CGAffineTransform(translationX: (size.width - e.width * k) / 2, y: (size.height - e.height * k) / 2))
             .clampedToExtent()
             .applyingGaussianBlur(sigma: 60)
-            .applyingFilter("CIColorControls", parameters: [kCIInputBrightnessKey: -0.18, kCIInputSaturationKey: 0.9])
+            // abdunkeln durch Belichtung: Abziehen färbt dunkle Stellen und macht harte Ränder
+            .applyingFilter("CIExposureAdjust", parameters: [kCIInputEVKey: -1.1])
             .cropped(to: CGRect(origin: .zero, size: size))
         let bgCG = Composer.ctx.createCGImage(bg, from: CGRect(origin: .zero, size: size))
         let fmt = UIGraphicsImageRendererFormat()

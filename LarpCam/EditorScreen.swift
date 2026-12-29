@@ -45,7 +45,8 @@ final class EditorModel: ObservableObject {
         if item.analyzed { aiCrop = item.params.crop }
     }
 
-    func load() {
+    /// `thumbs: false` lässt die Vorschaubilder aller Looks weg, für Blätter, die nur das fertige Bild brauchen
+    func load(thumbs: Bool = true) {
         analyzing = !item.analyzed
         queue.async {
             guard let src = self.store.source(self.item) else { return }
@@ -69,14 +70,14 @@ final class EditorModel: ObservableObject {
                         self.item.analyzed = true
                         self.item.params = p
                         self.store.save(self.item)
-                        self.render()
-                        self.renderLookThumbs()
+                        if thumbs { self.render() }
+                        if thumbs { self.renderLookThumbs() }
                     }
                 }
             } else {
                 DispatchQueue.main.async {
-                    self.render()
-                    self.renderLookThumbs()
+                    if thumbs { self.render() }
+                    if thumbs { self.renderLookThumbs() }
                 }
             }
         }
@@ -1117,7 +1118,7 @@ struct LooksTool: View {
                             .padding(.vertical, 8)
                             .background(Palette.acc, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                             .padding(.horizontal, 32)
-                            .offset(y: -44)
+                            .offset(y: 28)
                             .onTapGesture { tipSeen = true }
                     }
                 }

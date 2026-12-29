@@ -731,8 +731,15 @@ final class SongTests: XCTestCase {
         let item = LibraryStore.shared.add(original: jpg, raw: false, processed: nil, params: EditParams())
         await LibraryStore.shared.develop(item)
         let now = LibraryStore.shared.items.first { $0.id == item.id } ?? item
+        let m = EditorModel(item: now)
+        m.load(thumbs: false)
+        for _ in 0..<300 where m.original == nil { try await Task.sleep(for: .milliseconds(100)) }
+        let t0 = CACurrentMediaTime()
+        let made = await m.storyImage()
+        XCTAssertEqual(made?.width, 1080)
+        print(String(format: "SONG Story-Bild in %.2f s", CACurrentMediaTime() - t0))
+        try await shot("8-story", seconds: 25, StoryForItem(item: now))
         try await shot("7-editor-song", seconds: 40, EditorScreen(item: now) {})
-        try await shot("8-story", seconds: 40, StoryForItem(item: now))
         let s = SongSuggester()
         await s.load(photo, date: Date())
         XCTAssertNotNil(s.chosen)
