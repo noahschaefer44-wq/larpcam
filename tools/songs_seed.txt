@@ -1,0 +1,204 @@
+# Interpret | Titel | Art | Stimmungen
+# Art: trend, pop, klassiker, deutsch. Stimmungen siehe SongBook.swift (Vibe)
+# Stand der Trends: 29.12.2026 (Apple-Charts DE und US, TikTok-Charts)
+Tate McRae | Housewife | trend | selbstbewusst outfit selfie party
+Finn Askew | Music All Over Her Body | trend | liebe vertraeumt nacht drinnen
+Ashe | Stop The Wedding! | trend | liebe retro freunde
+Olivia Rodrigo | the cure | trend | traurig vertraeumt ruhig selfie
+Taylor Swift | Patient Zero | trend | liebe nacht selfie
+Taylor Swift | The Fate of Ophelia | trend | liebe outfit party vertraeumt
+Dua Lipa | Go Easy | trend | selbstbewusst freunde sommer
+ADÉLA | Ain't In LA | trend | stadt selbstbewusst reise outfit
+Jamie Miller | Babydoll | trend | liebe selfie retro
+Temper City | Self Aware | trend | nacht stadt vertraeumt
+KAROL G, Judeline & rusowsky | BbY WOW | trend | strand sommer party
+Don Toliver | VOGUE | trend | outfit nacht auto selbstbewusst
+RAYE | WHERE IS MY HUSBAND! | trend | liebe outfit selbstbewusst freunde
+Olivia Dean | Man I Need | trend | liebe gemuetlich kaffee sonne
+Olivia Dean | So Easy (To Fall In Love) | trend | liebe sonne kaffee blumen
+Alex Warren | Ordinary | trend | liebe natur sonnenuntergang
+Season 25 | Shotta's | trend | nacht auto selbstbewusst
+Teddy Swims | Mr. Know It All | trend | drinnen selbstbewusst
+Tate McRae | Just Keep Watching | trend | auto sport party selbstbewusst
+Charli xcx | Boom Clap | trend | liebe party sommer sonne
+La Bouche | Be My Lover | trend | party retro nacht
+Zara Larsson | Lush Life | trend | sommer party freunde strand
+Studio Killers | Jenny | trend | freunde party liebe
+Katy Perry | The One That Got Away | trend | liebe traurig retro regen
+Sabrina Carpenter | Espresso | pop | kaffee sommer strand selbstbewusst sonne
+Sabrina Carpenter | Please Please Please | pop | liebe retro selfie
+Sabrina Carpenter | Manchild | pop | auto sommer selbstbewusst reise
+Sabrina Carpenter | Taste | pop | selfie outfit selbstbewusst
+Taylor Swift | Cruel Summer | pop | sommer party freunde konzert
+Taylor Swift | august | pop | sommer strand vertraeumt sonnenuntergang
+Taylor Swift | cardigan | pop | gemuetlich herbst regen ruhig
+Taylor Swift | Lover | pop | liebe gemuetlich drinnen
+Taylor Swift | Style | pop | outfit auto nacht selbstbewusst
+Taylor Swift | 22 | pop | freunde party
+Taylor Swift | willow | pop | natur herbst winter vertraeumt
+Taylor Swift | Enchanted | pop | liebe nacht vertraeumt
+Olivia Rodrigo | good 4 u | pop | selbstbewusst auto sport
+Olivia Rodrigo | deja vu | pop | sommer auto strand
+Olivia Rodrigo | drivers license | pop | auto nacht traurig
+Billie Eilish | BIRDS OF A FEATHER | pop | liebe natur vertraeumt sonne
+Billie Eilish | ocean eyes | pop | strand vertraeumt ruhig
+Billie Eilish | LUNCH | pop | essen selbstbewusst
+Lana Del Rey | Summertime Sadness | pop | sommer sonnenuntergang traurig vertraeumt
+Lana Del Rey | Young and Beautiful | pop | outfit vertraeumt liebe
+Lana Del Rey | Diet Mountain Dew | pop | stadt retro selbstbewusst
+Lana Del Rey | Radio | pop | sommer retro auto
+Gracie Abrams | That's So True | pop | selfie freunde auto
+Gracie Abrams | I Love You, I'm Sorry | pop | ruhig herbst traurig
+Chappell Roan | Good Luck, Babe! | pop | party selbstbewusst outfit
+Chappell Roan | Pink Pony Club | pop | party freunde konzert outfit
+Charli xcx | 360 | pop | selbstbewusst outfit party stadt
+Charli xcx | Apple | pop | freunde party auto
+Dua Lipa | Levitating | pop | party nacht freunde
+Dua Lipa | Houdini | pop | party outfit nacht
+Dua Lipa | Illusion | pop | strand sommer selbstbewusst
+Harry Styles | As It Was | pop | stadt freunde herbst
+Harry Styles | Watermelon Sugar | pop | sommer strand essen sonne
+Harry Styles | Golden | pop | sonnenuntergang sonne reise auto
+Harry Styles | Sign of the Times | pop | natur berge traurig
+Miley Cyrus | Flowers | pop | blumen selbstbewusst selfie sonne
+Miley Cyrus | Party in the U.S.A. | pop | freunde party reise auto
+SZA | Good Days | pop | natur sonne ruhig vertraeumt
+SZA | Kill Bill | pop | nacht selbstbewusst selfie
+SZA | Snooze | pop | liebe gemuetlich drinnen
+The Weeknd | Blinding Lights | pop | nacht auto stadt party
+The Weeknd | Die For You | pop | nacht liebe vertraeumt
+Doja Cat | Say So | pop | party retro outfit
+Ariana Grande | we can't be friends | pop | nacht traurig party
+Ariana Grande | 7 rings | pop | outfit selbstbewusst freunde
+Rihanna | Diamonds | pop | nacht outfit vertraeumt
+Rihanna | We Found Love | pop | party liebe konzert
+Beyoncé | CUFF IT | pop | party freunde outfit
+Frank Ocean | Pink + White | pop | strand sommer sonne ruhig
+Frank Ocean | Nights | pop | nacht auto stadt
+Tame Impala | The Less I Know the Better | pop | retro auto party
+Tame Impala | New Person, Same Old Mistakes | pop | nacht selbstbewusst vertraeumt
+Arctic Monkeys | I Wanna Be Yours | pop | liebe nacht drinnen
+Arctic Monkeys | 505 | pop | nacht reise vertraeumt
+The Neighbourhood | Sweater Weather | pop | herbst gemuetlich liebe regen
+Hozier | Too Sweet | pop | kaffee essen selbstbewusst
+Hozier | Work Song | pop | natur liebe herbst
+Noah Kahan | Stick Season | pop | herbst natur reise
+Zach Bryan | Something in the Orange | pop | sonnenuntergang traurig natur
+Lord Huron | The Night We Met | pop | nacht traurig natur vertraeumt
+Phoebe Bridgers | Motion Sickness | pop | auto stadt regen
+beabadoobee | Glue Song | pop | liebe blumen gemuetlich
+Laufey | From the Start | pop | kaffee liebe gemuetlich retro
+Laufey | Valentine | pop | liebe drinnen retro
+Clairo | Juna | pop | gemuetlich sonne ruhig
+Clairo | Sofia | pop | freunde sonne sommer
+Men I Trust | Show Me How | pop | ruhig drinnen vertraeumt
+Cigarettes After Sex | Apocalypse | pop | nacht liebe vertraeumt
+Mazzy Star | Fade Into You | klassiker | liebe vertraeumt ruhig sonnenuntergang
+Bon Iver | Holocene | pop | winter berge natur ruhig
+Novo Amor | Anchor | pop | strand natur ruhig regen
+RY X | Berlin | pop | stadt ruhig regen
+M83 | Midnight City | pop | nacht stadt auto
+Mumford & Sons | I Will Wait | pop | natur freunde berge
+Of Monsters and Men | Little Talks | pop | reise freunde natur
+Vance Joy | Riptide | pop | strand sommer sonne freunde
+Coldplay | Yellow | klassiker | sonne liebe blumen vertraeumt
+Coldplay | A Sky Full of Stars | pop | nacht konzert natur party
+Coldplay | Viva La Vida | klassiker | reise berge stadt konzert
+Coldplay | Paradise | klassiker | reise strand natur
+OneRepublic | Counting Stars | klassiker | nacht freunde reise
+OneRepublic | I Ain't Worried | pop | strand sommer sonne freunde
+Ed Sheeran | Shape of You | klassiker | sport party
+Ed Sheeran | Photograph | klassiker | freunde liebe ruhig
+Justin Bieber | Beauty and a Beat | klassiker | party freunde nacht
+The Killers | Mr. Brightside | klassiker | party freunde konzert
+LINKIN PARK | In the End | klassiker | sport auto regen
+Oasis | Wonderwall | klassiker | freunde regen stadt
+Journey | Don't Stop Believin' | klassiker | party freunde auto
+Fleetwood Mac | Dreams | klassiker | natur retro herbst ruhig
+Fleetwood Mac | Everywhere | klassiker | liebe sommer sonne reise
+Fleetwood Mac | Landslide | klassiker | berge ruhig winter
+ABBA | Dancing Queen | klassiker | party freunde retro outfit
+ABBA | Gimme! Gimme! Gimme! (A Man After Midnight) | klassiker | party nacht retro
+Whitney Houston | I Wanna Dance with Somebody (Who Loves Me) | klassiker | party freunde retro
+Cyndi Lauper | Girls Just Want to Have Fun | klassiker | freunde party retro
+Earth, Wind & Fire | September | klassiker | herbst party freunde retro
+The Beatles | Here Comes the Sun | klassiker | sonne blumen ruhig
+Bill Withers | Lovely Day | klassiker | sonne freunde kaffee
+Bill Withers | Ain't No Sunshine | klassiker | regen traurig ruhig
+Stevie Wonder | Isn't She Lovely | klassiker | tier liebe blumen
+Queen | Don't Stop Me Now | klassiker | sport party auto
+Tears for Fears | Everybody Wants to Rule the World | klassiker | auto retro reise
+Toto | Africa | klassiker | reise natur sonnenuntergang retro
+a-ha | Take On Me | klassiker | retro sport stadt
+Tracy Chapman | Fast Car | klassiker | auto ruhig sonnenuntergang
+The Goo Goo Dolls | Iris | klassiker | liebe regen vertraeumt
+The Cranberries | Linger | klassiker | liebe ruhig vertraeumt
+Natasha Bedingfield | Unwritten | klassiker | freunde sonne reise sport
+Vanessa Carlton | A Thousand Miles | klassiker | reise auto stadt
+Nelly Furtado | Say It Right | klassiker | nacht selbstbewusst outfit
+Gwen Stefani | The Sweet Escape | klassiker | freunde sommer
+Avril Lavigne | Complicated | klassiker | freunde retro
+Justin Timberlake | SexyBack | klassiker | party outfit selbstbewusst
+Survivor | Eye of the Tiger | klassiker | sport selbstbewusst
+Kanye West | Stronger | klassiker | sport selbstbewusst auto
+Eminem | Lose Yourself | klassiker | sport auto
+Dean Martin | That's Amore | klassiker | essen liebe retro
+Louis Prima | Buona Sera | klassiker | essen retro party
+Baha Men | Who Let the Dogs Out | klassiker | tier freunde
+Harry Belafonte | Jump in the Line | klassiker | sommer strand party
+Israel Kamakawiwoʻole | Somewhere Over the Rainbow | klassiker | strand natur ruhig sonne
+Louis Armstrong | What a Wonderful World | klassiker | natur blumen ruhig tier
+Randy Newman | You've Got a Friend in Me | klassiker | tier freunde
+Fabrizio Paterlini | Rue des Trois Frères | klassiker | regen ruhig drinnen
+Mariah Carey | All I Want for Christmas Is You | klassiker | weihnachten party
+Wham! | Last Christmas | klassiker | weihnachten freunde
+Ariana Grande | Santa Tell Me | pop | weihnachten outfit
+Sia | Snowman | pop | weihnachten winter
+Bobby Helms | Jingle Bell Rock | klassiker | weihnachten
+Michael Bublé | It's Beginning To Look a Lot Like Christmas | klassiker | weihnachten gemuetlich
+ABBA | Happy New Year | klassiker | silvester freunde
+Taylor Swift | New Year's Day | pop | silvester ruhig liebe
+Katy Perry | Firework | klassiker | silvester party nacht
+Pashanim | liegen bleiben freestyle | deutsch | gemuetlich drinnen ruhig stadt
+Pashanim | chanel charmant | deutsch | outfit stadt selbstbewusst
+Pashanim | Airwaves | deutsch | stadt nacht freunde
+Akim4t4 | Y&Y (sag nochmal) | deutsch | stadt nacht auto
+LACAZETTE & Juju | HER | deutsch | selbstbewusst outfit nacht
+Sido | ISSA | deutsch | stadt freunde
+Bonez MC, RAF Camora & Maxwell | CHAMPIONS | deutsch | sport auto selbstbewusst
+Helene Fischer | WAS HAST DU MIT MIR GEMACHT | deutsch | party liebe
+AYLIVA | Hässlich | deutsch | traurig selfie regen
+AYLIVA & Apache 207 | Wunder | deutsch | liebe nacht
+Apache 207 & Udo Lindenberg | Komet | deutsch | nacht freunde konzert
+Apache 207 | Roller | deutsch | auto nacht sommer
+Nina Chuba | Wildberry Lillet | deutsch | sommer freunde party essen
+Nina Chuba | Mangos mit Chili | deutsch | sommer strand reise essen
+Nina Chuba | Glatteis | deutsch | winter traurig nacht
+Zartmann | tau mich auf | deutsch | winter liebe sonne
+Zartmann | wie du manchmal fehlst | deutsch | traurig regen stadt
+Provinz | Reicht dir das | deutsch | traurig nacht auto
+Provinz | Wir bauten uns Amerika | deutsch | freunde sommer reise
+AnnenMayKantereit | Oft gefragt | deutsch | ruhig gemuetlich liebe
+AnnenMayKantereit | Ausgehen | deutsch | freunde nacht party
+AnnenMayKantereit | Tom's Diner | deutsch | kaffee regen stadt
+AnnenMayKantereit | 21, 22, 23 | deutsch | freunde stadt ruhig
+Von Wegen Lisbeth | Wenn du tanzt | deutsch | party liebe freunde
+Bilderbuch | Bungalow | deutsch | party outfit sommer
+Wanda | Bologna | deutsch | reise freunde retro
+Cro | Easy | deutsch | sommer freunde sonne
+Cro | Traum | deutsch | sommer liebe sonne
+Peter Fox | Haus am See | deutsch | natur sommer freunde sonnenuntergang
+Peter Fox | Schwarz zu Blau | deutsch | stadt nacht regen
+Peter Fox | Zukunft Pink | deutsch | party sonne freunde
+Clueso | Gewinner | deutsch | ruhig herbst freunde
+Clueso | Chicago | deutsch | stadt nacht reise
+SDP & Joshi Mizu | Ne Leiche | deutsch | party freunde
+Kraftklub | Songs für Liam | deutsch | party konzert freunde
+Mark Forster | Au Revoir | deutsch | reise auto freunde
+Philipp Poisel | Eiserner Steg | deutsch | liebe ruhig stadt
+Philipp Poisel | Wie soll ein Mensch das ertragen | deutsch | traurig liebe regen
+Andreas Bourani | Auf uns | deutsch | freunde sport party
+Nena | 99 Luftballons | deutsch | retro party sonne
+Joris | Herz über Kopf | deutsch | liebe regen
+Casper | Im Ascheregen | deutsch | reise konzert auto
+Münchener Freiheit | Ohne Dich (schlaf ich heut Nacht nicht ein) | deutsch | retro liebe party

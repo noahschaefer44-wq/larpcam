@@ -1,0 +1,41 @@
+name: Songliste
+
+# Holt jeden Morgen die aktuellen Charts und legt songs.json in den Zweig „songs“. Die App lädt sie von dort.
+on:
+  schedule:
+    - cron: "23 4 * * *"
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ["tools/songs_seed.txt", "tools/build_songs.py", ".github/workflows/songs.yml"]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: songs
+  cancel-in-progress: true
+
+jobs:
+  songs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+      - name: Alte Liste holen
+        run: |
+          mkdir -p /tmp/old
+          curl -sfL "https://raw.githubusercontent.com/${{ github.repository }}/songs/songs.json" -o /tmp/old/songs.json || true
+      - name: Songs und Charts laden
+        run: |
+          mkdir -p /tmp/out
+          python3 tools/build_songs.py /tmp/out/songs.json /tmp/old/songs.json
+      - name: In den Zweig songs legen
+        run: |
+          cd /tmp/out
+          git init -q -b songs
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add songs.json
+          git commit -qm "Songliste $(date -u +%F)"
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" songs
