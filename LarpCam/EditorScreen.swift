@@ -323,6 +323,18 @@ final class EditorModel: ObservableObject {
         }
     }
 
+    /// 9:16 für die Instagram-Story. Die Arbeitskopie reicht: die Story ist nur 1080 Punkte breit.
+    func storyImage() async -> CGImage? {
+        let p = params
+        let mark = AppSettings.shared.watermark
+        return await withCheckedContinuation { cont in
+            queue.async {
+                let cg = autoreleasepool { self.develop(p, framed: true)?.cgImage }
+                cont.resume(returning: cg.map { FrameComposer.story($0, watermark: mark) })
+            }
+        }
+    }
+
     // MARK: Verlauf
 
     @Published private(set) var undoStack: [EditParams] = []
@@ -412,6 +424,9 @@ struct EditorScreen: View {
     @State private var liveStroke: [CGPoint] = []
     @State private var lutMode = false
     @State private var confirmDelete = false
+    @StateObject private var songs = SongSuggester()
+    @State private var story = false
+    @ObservedObject private var settings = AppSettings.shared
 
     init(item: LibraryItem, close: @escaping () -> Void) {
         self.close = close
@@ -476,9 +491,15 @@ struct EditorScreen: View {
                 }
             }
 
+            if settings.songSuggest {
+                SongLine(songs: songs, waiting: m.analyzing) { story = true }
+                    .padding(.horizontal, 16)
+                    .padding(.top, 12)
+            }
+
             tabBar
                 .padding(.horizontal, 16)
-                .padding(.top, 16)
+                .padding(.top, settings.songSuggest ? 8 : 16)
 
             toolArea
                 .frame(maxWidth: .infinity)
@@ -498,6 +519,12 @@ struct EditorScreen: View {
         }
         .background(Palette.bg.ignoresSafeArea())
         .onAppear { m.load() }
+        .task(id: m.analyzing || m.original == nil) {
+            guard !m.analyzing, let img = m.original.flatMap({ CIImage(image: $0) }) else { return }
+            await songs.load(img, date: m.item.created)
+        }
+        .onDisappear { SongPlayer.shared.stop() }
+        .sheet(isPresented: $story) { StorySheet(songs: songs, render: { await m.storyImage() }) }
         .onChange(of: m.params) { _, _ in m.render() }
         .onChange(of: tab) { _, t in
             m.showFrame = t != .ai
@@ -709,6 +736,7 @@ struct EditorScreen: View {
                 Button { tab = .looks; lutMode = true } label: { Label("LUTs", systemImage: "cube") }
                 Button { m.autoEdit() } label: { Label("Neu entwickeln", systemImage: "wand.and.stars") }
                 Divider()
+                Button { story = true } label: { Label("Instagram-Story mit Song", systemImage: "music.note") }
                 Button { share(story: false) } label: { Label("Foto teilen", systemImage: "square.and.arrow.up") }
                 Button { share(story: true) } label: { Label("Für TikTok und Reels (9:16)", systemImage: "rectangle.portrait") }
                 Button { shareBeforeAfter() } label: { Label("Vorher/Nachher-Video", systemImage: "film") }

@@ -12,6 +12,7 @@ struct LibraryScreen: View {
     @State private var picked: [PhotosPickerItem] = []
     @State private var importing = false
     @State private var retouch: LibraryItem?
+    @State private var story: LibraryItem?
     @State private var filter = "Alle"
 
     private var shown: [LibraryItem] {
@@ -174,6 +175,7 @@ struct LibraryScreen: View {
                             .buttonStyle(.plain)
                             .contextMenu {
                                 if !item.isVideo && !item.developing {
+                                    Button { story = item } label: { Label("Instagram-Story mit Song", systemImage: "music.note") }
                                     Button { retouch = item } label: { Label("KI-Retusche", systemImage: "wand.and.stars") }
                                 }
                                 Button(role: .destructive) { store.delete(item) } label: {
@@ -189,6 +191,7 @@ struct LibraryScreen: View {
         .task { await rateMissing() }
         .onChange(of: filters) { _, f in if !f.contains(filter) { filter = "Alle" } }
         .onChange(of: picked) { _, items in if !items.isEmpty { importPhotos(items) } }
+        .sheet(item: $story) { StoryForItem(item: $0) }
         .sheet(item: $retouch) { item in
             RetouchSheet(item: item) { made in
                 retouch = nil

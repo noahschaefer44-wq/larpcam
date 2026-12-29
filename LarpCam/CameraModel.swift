@@ -77,6 +77,8 @@ final class CameraModel: NSObject, ObservableObject {
     @Published var weakScene = false
     @Published var adviceMutedUntil = Date.distantPast
     @Published var job: LibraryItem?
+    @Published var songOffer: SongOffer?
+    @Published var storyItem: SongOffer?
     /// Zielpose, auf die erkannte Person gelegt (Sucher-Koordinaten)
     @Published var ghost: [String: CGPoint]?
     @Published var hints: [PoseFit.Hint] = []
@@ -1749,10 +1751,29 @@ extension CameraModel: AVCapturePhotoCaptureDelegate {
 
     /// Nach dem Foto: Editor öffnen, oder in der Kamera bleiben und im Hintergrund entwickeln
     func finished(_ item: LibraryItem) {
+        songOffer = nil
         guard settings.afterShot == "Kamera" else { job = item; return }
         picks = []
         showToast("Gesichert, wird entwickelt")
-        Task.detached(priority: .userInitiated) { await LibraryStore.shared.develop(item) }
+        Task.detached(priority: .userInitiated) {
+            await LibraryStore.shared.develop(item)
+            await self.offerSong(for: item)
+        }
+    }
+
+    /// Songvorschlag zum letzten Foto, wenn die Kamera offen bleibt
+    struct SongOffer: Identifiable { let item: LibraryItem; let songs: SongSuggester; var id: UUID { item.id } }
+
+    @MainActor
+    private func offerSong(for item: LibraryItem) async {
+        guard settings.songSuggest, let now = LibraryStore.shared.items.first(where: { $0.id == item.id }),
+              let img = LibraryStore.shared.thumbs[item.id].flatMap({ CIImage(image: $0) }) else { return }
+        let s = SongSuggester()
+        await s.load(img, date: item.created)
+        guard s.chosen != nil, storyItem == nil else { return }
+        songOffer = SongOffer(item: now, songs: s)
+        try? await Task.sleep(for: .seconds(8))
+        if songOffer?.id == item.id { songOffer = nil }
     }
 
     static func bestShot(_ datas: [Data?]) -> Int {

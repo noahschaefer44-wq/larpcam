@@ -71,6 +71,8 @@ struct AboutView: View {
          "Auslösetöne und Lockrufe für Tiere werden in der App selbst erzeugt. Es sind keine Aufnahmen fremder Kameras enthalten."),
         ("Apple-Frameworks",
          "AVFoundation, Vision, Core ML, Core Image, Metal, VisionKit (Datenscanner), Speech (Sprachauslöser auf dem Gerät), Core Location, Foundation Models und Image Playground, soweit das iPhone sie anbietet."),
+        ("Songvorschläge",
+         "Charts, Cover und Hörproben stammen von Apple Music (Apple Inc.) und werden nur abgespielt, nie in Dateien geschrieben. Wo der Refrain beginnt, ist aus den Zeitstempeln von LRCLIB berechnet, Liedtexte speichert LarpCam nicht. Instagram ist eine Marke von Meta, keine Verbindung zu LarpCam."),
         ("Websuche",
          "„Bild im Web suchen“ kopiert das Foto und öffnet Google Lens im Browser. Google Lens ist eine Marke von Google LLC, keine Verbindung zu LarpCam."),
         ("Privates Experiment",

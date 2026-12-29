@@ -1,4 +1,5 @@
 import XCTest
+import AVFoundation
 import CoreImage
 import UIKit
 import SwiftUI
@@ -614,6 +615,132 @@ final class StudioTests: XCTestCase {
             c.stage(held: -1); c.guide = .guiding; c.plan = c.guidePlan(frame); c.picks = picks; c.variantCount = 2
             c.scanHint = "Näher ran, der Rand lenkt ab"
         }
+    }
+}
+
+/// Songvorschläge und Story
+final class SongTests: XCTestCase {
+    private func date(_ y: Int, _ m: Int, _ d: Int, _ h: Int) -> Date {
+        Calendar.current.date(from: DateComponents(year: y, month: m, day: d, hour: h))!
+    }
+    private func dark() -> AutoRecipe.Stats { var s = AutoRecipe.Stats(); s.p50 = 0.12; s.colorfulness = 30; return s }
+    private func bright() -> AutoRecipe.Stats { var s = AutoRecipe.Stats(); s.p50 = 0.6; s.colorfulness = 50; return s }
+
+    func testBundledList() throws {
+        let songs = SongBook.shared.songs
+        print("SONG Liste vom \(SongBook.shared.updated): \(songs.count) Songs, \(songs.filter { $0.chorus != nil }.count) mit Refrain")
+        XCTAssertGreaterThan(songs.count, 150)
+        XCTAssertGreaterThan(songs.filter { $0.chorus != nil }.count, 80)
+        for s in songs {
+            XCTAssertFalse(s.tags.compactMap(Vibe.init(rawValue:)).isEmpty, "\(s.title) ohne bekannte Stimmung")
+            if let c = s.chorus { XCTAssertLessThan(c * 1000, Double(s.ms), s.title) }
+        }
+    }
+
+    func testMatching() throws {
+        let songs = SongBook.shared.songs
+        let cases: [(String, [(String, Float)], AutoRecipe.Stats, Double, Int, Date, [Vibe])] = [
+            ("Strand im Juli", [("beach", 0.9), ("ocean", 0.8)], bright(), 0, 0, date(2026, 7, 10, 15), [.strand, .sommer]),
+            ("Party nachts", [("nightclub", 0.7), ("people", 0.9)], dark(), 0.03, 4, date(2026, 10, 3, 23), [.party, .freunde, .nacht]),
+            ("Kaffee", [("coffee", 0.8), ("mug", 0.7)], bright(), 0, 0, date(2026, 3, 3, 10), [.kaffee, .gemuetlich]),
+            ("Hund", [("dog", 0.95)], bright(), 0, 0, date(2026, 5, 3, 12), [.tier]),
+            ("Auto nachts", [("car", 0.8), ("road", 0.5)], dark(), 0, 0, date(2026, 11, 3, 22), [.auto, .nacht]),
+            ("Selfie", [("people", 0.6)], bright(), 0.2, 1, date(2026, 12, 29, 14), [.selfie, .selbstbewusst])
+        ]
+        let taste = SongMatcher.Taste()
+        for c in cases {
+            let w = SongMatcher.vibes(labels: c.1, stats: c.2, faces: c.3, faceCount: c.4, date: c.5)
+            let p = SongMatcher.pick(w, from: songs, taste: taste, seed: 7)
+            print("SONG \(c.0) [\(w.sorted { $0.value > $1.value }.prefix(4).map { $0.key.rawValue }.joined(separator: ", "))]: " + p.map { "\($0.artist) – \($0.title)" }.joined(separator: " | "))
+            XCTAssertEqual(p.count, 6, c.0)
+            XCTAssertTrue(p[0].tags.contains { t in c.6.contains { $0.rawValue == t } }, "\(c.0): \(p[0].title) passt nicht")
+            XCTAssertEqual(Set(p.map(\.artist)).count, 6)
+            XCTAssertFalse(p.contains { $0.tags.contains("weihnachten") }, "\(c.0): Weihnachtslied außerhalb der Saison")
+            for k in ["klassiker", "deutsch"] { XCTAssertTrue(p.contains { $0.kind == k }, "\(c.0): kein \(k)") }
+            XCTAssertTrue(p.contains { $0.kind == "trend" || ($0.rank ?? $0.rankUS) != nil }, "\(c.0): kein Trend")
+        }
+        let xmas = SongMatcher.vibes(labels: [("christmas_tree", 0.9)], stats: dark(), faces: 0, faceCount: 0, date: date(2026, 12, 23, 20))
+        XCTAssertTrue(SongMatcher.pick(xmas, from: songs, taste: taste)[0].tags.contains("weihnachten"))
+        var only = SongMatcher.Taste(); only.kinds = ["deutsch"]
+        XCTAssertTrue(SongMatcher.pick(xmas, from: songs, taste: only).allSatisfy { $0.kind == "deutsch" })
+    }
+
+    func testLoudestAndPayload() {
+        var env = [Float](repeating: 0.1, count: 1800)
+        for i in 480..<680 { env[i] = 0.5 }
+        for i in 1200..<1400 { env[i] = 0.505 }
+        XCTAssertEqual(StoryVideo.loudest(env, perSecond: 10, length: 15) ?? -1, 48, accuracy: 5.1)
+        XCTAssertNil(StoryVideo.loudest([0.1], perSecond: 10, length: 15))
+        let d = StoryShare.payload(image: Data([1]), video: nil, song: "Titel Interpret")
+        XCTAssertEqual(Set(d.keys), ["com.instagram.sharedSticker.backgroundImage", "public.utf8-plain-text"])
+        XCTAssertEqual(StorySheet.searchLink("https://soundcloud.com/search?q=", "Man I Need & Ä")?.absoluteString, "https://soundcloud.com/search?q=Man%20I%20Need%20%26%20%C3%84")
+        let schemes = Bundle.main.object(forInfoDictionaryKey: "LSApplicationQueriesSchemes") as? [String]
+        XCTAssertEqual(schemes, ["instagram-stories"])
+        print("SONG Version", Bundle.main.infoDictionary?["CFBundleShortVersionString"] ?? "?", Bundle.main.infoDictionary?["CFBundleVersion"] ?? "?", Bundle.main.object(forInfoDictionaryKey: "NSCameraUsageDescription") ?? "KAMERATEXT FEHLT")
+        XCTAssertNotNil(Bundle.main.object(forInfoDictionaryKey: "NSCameraUsageDescription"))
+    }
+
+    /// 40 Sekunden Testton, ab 20 s laut: das Video muss 9:16 sein, Ton haben und genau so lang sein wie gewünscht
+    func testStoryVideo() async throws {
+        let audio = FileManager.default.temporaryDirectory.appendingPathComponent("ton.wav")
+        try? FileManager.default.removeItem(at: audio)
+        let fmt = AVAudioFormat(standardFormatWithSampleRate: 44_100, channels: 1)!
+        do {
+            let f = try AVAudioFile(forWriting: audio, settings: fmt.settings)
+            let buf = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: 44_100 * 40)!
+            buf.frameLength = buf.frameCapacity
+            for i in 0..<Int(buf.frameLength) { buf.floatChannelData![0][i] = sin(Float(i) * 0.06) * (i > 44_100 * 20 ? 0.6 : 0.1) }
+            try f.write(from: buf)
+        }
+        let start = await StoryVideo.bestStart(audio, length: 10)
+        XCTAssertEqual(start, 20, accuracy: 1.5)
+        let photo = try XCTUnwrap(StudioTests.photo("zimmer", 1200))
+        let cg = try XCTUnwrap(Composer.ctx.createCGImage(photo, from: photo.extent))
+        let story = FrameComposer.story(cg, watermark: true)
+        XCTAssertEqual(story.width, 1080); XCTAssertEqual(story.height, 1920)
+        let made = await StoryVideo.make(story, audio: audio, start: start, length: 10)
+        let url = try XCTUnwrap(made)
+        let a = AVURLAsset(url: url)
+        let dur = try await a.load(.duration).seconds
+        XCTAssertEqual(dur, 10, accuracy: 0.2)
+        let v = try await a.loadTracks(withMediaType: .video), s = try await a.loadTracks(withMediaType: .audio)
+        let size = try await v[0].load(.naturalSize)
+        XCTAssertEqual(size, CGSize(width: 1080, height: 1920)); XCTAssertEqual(s.count, 1)
+        let bytes = (try FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0
+        print("SONG Video \(dur) s, \(bytes / 1024) KB, Start \(start)")
+        XCTAssertLessThan(bytes, 50_000_000)
+    }
+
+    @MainActor
+    func testScreens() async throws {
+        try? FileManager.default.createDirectory(at: StudioTests.out, withIntermediateDirectories: true)
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        func shot<V: View>(_ name: String, seconds: Double, _ view: V) async throws {
+            let w = UIWindow(windowScene: scene)
+            w.overrideUserInterfaceStyle = .dark
+            w.rootViewController = UIHostingController(rootView: view.preferredColorScheme(.dark))
+            w.makeKeyAndVisible()
+            try await Task.sleep(for: .seconds(seconds))
+            let img = UIGraphicsImageRenderer(bounds: w.bounds).image { _ in w.drawHierarchy(in: w.bounds, afterScreenUpdates: true) }
+            try img.pngData()?.write(to: StudioTests.out.appendingPathComponent("ui-\(name).png"))
+            w.isHidden = true
+        }
+        let photo = try XCTUnwrap(StudioTests.photo("zimmer", 1600))
+        let cg = try XCTUnwrap(Composer.ctx.createCGImage(photo, from: photo.extent))
+        let jpg = try XCTUnwrap(UIImage(cgImage: cg).jpegData(compressionQuality: 0.9))
+        let item = LibraryStore.shared.add(original: jpg, raw: false, processed: nil, params: EditParams())
+        try await shot("7-editor-song", seconds: 20, EditorScreen(item: item) {})
+        let now = LibraryStore.shared.items.first { $0.id == item.id } ?? item
+        try await shot("8-story", seconds: 10, StoryForItem(item: now))
+        let s = SongSuggester()
+        await s.load(photo, date: Date())
+        XCTAssertNotNil(s.chosen)
+        CameraModel.staged = true; CameraModel.stagedImage = photo
+        defer { CameraModel.staged = false; CameraModel.stagedImage = nil }
+        let cam = CameraModel()
+        cam.songOffer = .init(item: now, songs: s)
+        cam.renderer?.push(photo)
+        try await shot("9-kamera-song", seconds: 2, CameraScreen(cam: cam, filters: false))
     }
 }
 

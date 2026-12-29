@@ -96,6 +96,17 @@ final class AppSettings: ObservableObject {
     @Published var favorites: [String] { didSet { d.set(favorites, forKey: "favoriteGrades") } }
     @Published var hintStyle: String { didSet { d.set(hintStyle, forKey: "hintStyle") } }
 
+    /// Song zur Story
+    @Published var songSuggest: Bool { didSet { d.set(songSuggest, forKey: "songSuggest") } }
+    @Published var songTrend: Bool { didSet { d.set(songTrend, forKey: "songTrend") } }
+    @Published var songPop: Bool { didSet { d.set(songPop, forKey: "songPop") } }
+    @Published var songClassic: Bool { didSet { d.set(songClassic, forKey: "songClassic") } }
+    @Published var songGerman: Bool { didSet { d.set(songGerman, forKey: "songGerman") } }
+    @Published var songExplicit: Bool { didSet { d.set(songExplicit, forKey: "songExplicit") } }
+    @Published var songArtists: String { didSet { d.set(songArtists, forKey: "songArtists") } }
+    /// Nummer der eigenen App bei Meta, ohne sie nimmt Instagram keine Story von außen an
+    @Published var metaAppID: String { didSet { d.set(metaAppID, forKey: "metaAppID") } }
+
     init() {
         d.register(defaults: ["aiMode": "ensemble", "autoScan": false, "autoCapture": true, "autoZoom": true,
                               "autoEdit": true, "editStyle": "natural", "haptics": true, "showLevel": true,
@@ -107,7 +118,16 @@ final class AppSettings: ObservableObject {
                               "voice": false, "rgbHistogram": true, "videoQuality": "2160p60", "videoHUD": "Standard",
                               "videoStab": true, "videoAudio": true, "videoFollow": true, "videoTips": true, "timelapseEvery": 15, "speedRamp": false, "scannedRecipe": "", "challengeDone": "",
                               "captionStyle": "Editorial", "suggestPoses": true, "saveScan": true, "alsoPhotos": false, "keepRAW": true, "developFrame": "Daten", "hintStyle": "Mit Grund",
-                              "photographer": "all", "lookPicks": true, "tapSubject": true, "tapShutter": false, "afterShot": "Editor"])
+                              "photographer": "all", "lookPicks": true, "tapSubject": true, "tapShutter": false, "afterShot": "Editor",
+                              "songSuggest": true, "songTrend": true, "songPop": true, "songClassic": true, "songGerman": true, "songExplicit": true, "songArtists": "", "metaAppID": ""])
+        songSuggest = d.bool(forKey: "songSuggest")
+        songTrend = d.bool(forKey: "songTrend")
+        songPop = d.bool(forKey: "songPop")
+        songClassic = d.bool(forKey: "songClassic")
+        songGerman = d.bool(forKey: "songGerman")
+        songExplicit = d.bool(forKey: "songExplicit")
+        songArtists = d.string(forKey: "songArtists") ?? ""
+        metaAppID = d.string(forKey: "metaAppID") ?? ""
         onboarded = d.bool(forKey: "onboarded")
         aiMode = AIMode(rawValue: d.string(forKey: "aiMode") ?? "") ?? .ensemble
         // Ab 3.1: Scan nur auf Knopfdruck, danach zoomt und löst LarpCam selbst aus
@@ -271,6 +291,30 @@ struct SettingsScreen: View {
                     }
                 } header: { Text("KI-Fotograf") } footer: {
                     Text("Der KI-Fotograf bestimmt, wie eng gerahmt wird und welche Looks zuerst kommen. Tippst du vor dem Scan auf ein Motiv, rahmt die KI genau dieses. Bleibst du in der Kamera, entwickelt LarpCam im Hintergrund.")
+                }
+
+                Section {
+                    Toggle("Nach jedem Foto Songs vorschlagen", isOn: $s.songSuggest)
+                    if s.songSuggest {
+                        Toggle("Charts und TikTok-Trends", isOn: $s.songTrend)
+                        Toggle("Pop und Indie", isOn: $s.songPop)
+                        Toggle("Klassiker", isOn: $s.songClassic)
+                        Toggle("Deutsche Songs", isOn: $s.songGerman)
+                        Toggle("Explizite Texte erlauben", isOn: $s.songExplicit)
+                        TextField("Lieblingskünstler, mit Komma getrennt", text: $s.songArtists)
+                            .autocorrectionDisabled()
+                    }
+                } header: { Text("Song zur Story") } footer: {
+                    Text("Die Songliste kommt jeden Morgen frisch aus den Apple-Music-Charts. Lieblingskünstler rutschen nach vorn, wenn einer ihrer Songs zum Foto passt.")
+                }
+
+                Section {
+                    TextField("App-ID, nur Ziffern", text: $s.metaAppID)
+                        .keyboardType(.numberPad)
+                        .monospacedDigit()
+                    Link("App-ID bei Meta anlegen", destination: URL(string: "https://developers.facebook.com/apps/")!)
+                } header: { Text("Instagram-Story direkt öffnen") } footer: {
+                    Text("Instagram nimmt Storys anderer Apps nur mit einer App-ID von Meta an. Sie ist kostenlos. Ohne ID teilt LarpCam über das normale Teilen-Menü, dort wählst du Instagram und dann Story.")
                 }
 
                 Section("Führung") {
