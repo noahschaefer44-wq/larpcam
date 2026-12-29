@@ -10,6 +10,8 @@ import json, os, re, sys, time, unicodedata, urllib.parse, urllib.request
 from collections import defaultdict
 
 UA = "LarpCam/4.1 (https://github.com/noahschaefer44-wq/larpcam)"
+# Hochzählen, wenn sich die Refrain-Suche ändert: dann werden alle Stellen neu berechnet
+CHORUS = 2
 GENRE = {"Dance": "party nacht", "Electronic": "party nacht", "Hip-Hop/Rap": "selbstbewusst auto nacht stadt",
          "Deutscher Hip-Hop/Rap": "selbstbewusst auto nacht stadt", "R&B/Soul": "liebe nacht drinnen", "Latin": "sommer party strand",
          "Country": "natur auto sonnenuntergang", "Alternative": "vertraeumt stadt", "Rock": "konzert auto", "Pop": "selfie freunde",
@@ -74,15 +76,19 @@ def chorus(lrc, title, length=15.0):
     weight = {l: sum(1 for a in ts if all(abs(a - b) > 20 for b in ts if b < a)) - 1 for l, ts in where.items()}
     if max(weight.values()) < 1:
         return None
-    tn, best = norm(title), None
+    tn, rated = norm(title), []
     for s, l in lines:
         if weight[l] < 1:
             continue
         block = [x for x in lines if s <= x[0] < s + length]
         v = sum(min(weight[x[1]], 3) for x in block) / max(3, len(block)) + (0.6 if any(tn and tn in x[1] for x in block) else 0)
-        if best is None or v > best[0] + 0.15:
-            best = (v, s)
-    return round(best[1], 1) if best else None
+        rated.append((v, s))
+    if not rated:
+        return None
+    # Der Schluss wiederholt den Refrain oft am dichtesten, gesucht ist aber die erste fast gleich gute Stelle
+    top = max(v for v, _ in rated)
+    first = min(s for v, s in rated if v >= top * 0.8)
+    return round(first, 1) if first < lines[-1][0] * 0.62 else None
 
 
 def find_chorus(song):
@@ -114,7 +120,7 @@ def main(out, old_path):
             songs.append(s)
         return by[k]
 
-    missing = []
+    missing, wanted = [], {}
     for line in open(os.path.join(os.path.dirname(__file__), "songs_seed.txt"), encoding="utf-8"):
         if line.startswith("#") or not line.strip():
             continue
@@ -130,7 +136,13 @@ def main(out, old_path):
         time.sleep(3.2)
         r = match((res or {}).get("results", []), artist, title)
         if not r:
+            res = get("https://itunes.apple.com/search?" + urllib.parse.urlencode(
+                {"term": title, "country": "de", "media": "music", "entity": "song", "attribute": "songTerm", "limit": 100}))
+            time.sleep(3.2)
+            r = match((res or {}).get("results", []), artist, title)
+        if not r:
             missing.append(seed)
+            wanted[norm(title)] = (names(artist), kind, tags.split())
             continue
         put({**pack(r, kind, tags.split()), "seed": seed})
 
@@ -155,20 +167,24 @@ def main(out, old_path):
         info = {str(r.get("trackId")): r for r in (look or {}).get("results", [])}
         for i, row in todo:
             r = info.get(row["id"])
-            if not r or not r.get("previewUrl"):
+            if not r or not r.get("previewUrl") or "***" in row["name"]:
                 continue
             genre = [r.get("primaryGenreName", "")] + [g["name"] for g in row.get("genres", [])]
             tags = next((GENRE[g] for g in genre if g in GENRE), "selfie freunde").split()
             if re.search(r"christmas|weihnacht|santa|feliz navidad|mistletoe|holiday|jingle|snow", norm(row["name"])):
                 tags = ["weihnachten"]
-            s = put(pack(r, "trend", tags))
+            kind, w = "trend", wanted.get(norm(row["name"]))
+            if w and any(n in norm(row["artistName"]) for n in w[0]):
+                kind, tags = w[1], w[2]
+            s = put(pack(r, kind, tags))
             s[key] = i
 
     for s in songs:
-        if "chorus" in s:
+        if s.get("cv") == CHORUS:
             continue
+        s["cv"] = CHORUS
         prev = old.get((norm(s["artist"]), norm(s["title"])))
-        if prev and "chorus" in prev:
+        if prev and prev.get("cv") == CHORUS:
             s["chorus"] = prev["chorus"]
             continue
         s["chorus"] = find_chorus(s) if s["ms"] else None
