@@ -140,8 +140,7 @@ struct CameraScreen: View {
         .fullScreenCover(item: $cam.job) { item in
             EditorScreen(item: item) { cam.job = nil }
         }
-        .onChange(of: cam.storyItem?.id) { _, id in id == nil ? cam.resume() : cam.pause() }
-        .sheet(item: $cam.storyItem) { o in StoryForItem(item: o.item, songs: o.songs) }
+        .modifier(StoryFromCamera(cam: cam))
         .sheet(isPresented: $showLibrary) {
             LibraryScreen()
         }
@@ -787,25 +786,7 @@ struct CameraScreen: View {
                         .glass(Capsule())
                         .transition(.opacity)
                 }
-                if let o = cam.songOffer, cam.held == 0, cam.countdown == nil, let song = o.songs.chosen {
-                    Button { cam.songOffer = nil; cam.storyItem = o } label: {
-                        HStack(spacing: 8) {
-                            Cover(song: song, size: 28)
-                            Text(song.title.count > 24 ? String(song.title.prefix(22)) + "…" : song.title)
-                            Text("Story").foregroundStyle(Palette.acc)
-                        }
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(Palette.ink)
-                        .padding(.leading, 8)
-                        .padding(.trailing, 14)
-                        .frame(height: 44)
-                        .glass(Capsule())
-                    }
-                    .buttonStyle(PressStyle())
-                    .fixedSize()
-                    .accessibilityLabel("Story mit \(song.title) von \(song.artist)")
-                    .transition(.opacity)
-                }
+                SongOfferPill(cam: cam)
                 if cam.aeLocked {
                     Text("AE/AF-Sperre")
                         .font(.system(size: 12, weight: .semibold))
@@ -881,7 +862,6 @@ struct CameraScreen: View {
             .padding(12)
             .opacity(cam.denied || !hud ? 0 : 1)
             .animation(.easeOut(duration: 0.2), value: cam.toast)
-            .animation(.easeOut(duration: 0.2), value: cam.songOffer?.id)
         }
         .contentShape(Rectangle())
         .onTapGesture(count: 2) { withAnimation(.easeOut(duration: 0.2)) { hud.toggle() } }

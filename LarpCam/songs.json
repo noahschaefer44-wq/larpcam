@@ -18,9 +18,10 @@
 ],
 "explicit": false,
 "seed": "Tate McRae|Housewife",
+"chorus": 36.9,
 "rank": 1,
 "rankUS": 15,
-"chorus": 36.9
+"cv": 2
 },
 {
 "id": "6795697687",
@@ -38,9 +39,10 @@
 ],
 "explicit": false,
 "seed": "Ashe|Stop The Wedding!",
+"chorus": 37.7,
 "rank": 9,
 "rankUS": 40,
-"chorus": 37.7
+"cv": 2
 },
 {
 "id": "6771598356",
@@ -59,9 +61,10 @@
 ],
 "explicit": false,
 "seed": "Olivia Rodrigo|the cure",
+"chorus": 79.6,
 "rank": 23,
 "rankUS": 9,
-"chorus": 79.6
+"cv": 2
 },
 {
 "id": "6814997425",
@@ -79,8 +82,9 @@
 ],
 "explicit": false,
 "seed": "Taylor Swift|Patient Zero",
+"chorus": 11.5,
 "rank": 18,
-"chorus": 15.7
+"cv": 2
 },
 {
 "id": "1843998668",
@@ -99,8 +103,9 @@
 ],
 "explicit": false,
 "seed": "Taylor Swift|The Fate of Ophelia",
+"chorus": 69.6,
 "rank": 21,
-"chorus": 69.6
+"cv": 2
 },
 {
 "id": "6812477282",
@@ -118,8 +123,9 @@
 ],
 "explicit": false,
 "seed": "Dua Lipa|Go Easy",
+"chorus": 43.2,
 "rank": 34,
-"chorus": 117.2
+"cv": 2
 },
 {
 "id": "6796149323",
@@ -138,8 +144,9 @@
 ],
 "explicit": false,
 "seed": "ADÉLA|Ain't In LA",
+"chorus": 2.3,
 "rank": 15,
-"chorus": 77.0
+"cv": 2
 },
 {
 "id": "6794168373",
@@ -157,8 +164,9 @@
 ],
 "explicit": false,
 "seed": "Jamie Miller|Babydoll",
+"chorus": 26.9,
 "rank": 5,
-"chorus": 52.3
+"cv": 2
 },
 {
 "id": "1877803360",
@@ -176,8 +184,9 @@
 ],
 "explicit": false,
 "seed": "Temper City|Self Aware",
+"chorus": 46.5,
 "rank": 22,
-"chorus": 46.5
+"cv": 2
 },
 {
 "id": "6796864754",
@@ -195,9 +204,10 @@
 ],
 "explicit": false,
 "seed": "KAROL G, Judeline & rusowsky|BbY WOW",
+"chorus": 35.3,
 "rank": 17,
 "rankUS": 11,
-"chorus": 47.2
+"cv": 2
 },
 {
 "id": "6844289988",
@@ -216,9 +226,10 @@
 ],
 "explicit": false,
 "seed": "Don Toliver|VOGUE",
+"chorus": 15.8,
 "rank": 47,
 "rankUS": 7,
-"chorus": 15.8
+"cv": 2
 },
 {
 "id": "1838737598",
@@ -237,8 +248,9 @@
 ],
 "explicit": false,
 "seed": "RAYE|WHERE IS MY HUSBAND!",
+"chorus": 2.6,
 "rank": 42,
-"chorus": 2.6
+"cv": 2
 },
 {
 "id": "1817609509",
@@ -257,9 +269,10 @@
 ],
 "explicit": false,
 "seed": "Olivia Dean|Man I Need",
+"chorus": 40.4,
 "rank": 32,
 "rankUS": 45,
-"chorus": 40.4
+"cv": 2
 },
 {
 "id": "1817609507",
@@ -278,8 +291,9 @@
 ],
 "explicit": false,
 "seed": "Olivia Dean|So Easy (To Fall In Love)",
+"chorus": 30.5,
 "rank": 44,
-"chorus": 30.5
+"cv": 2
 },
 {
 "id": "1793663645",
@@ -297,8 +311,9 @@
 ],
 "explicit": false,
 "seed": "Alex Warren|Ordinary",
+"chorus": 34.0,
 "rank": 19,
-"chorus": 34.0
+"cv": 2
 },
 {
 "id": "1889361602",
@@ -315,8 +330,9 @@
 ],
 "explicit": false,
 "seed": "Teddy Swims|Mr. Know It All",
+"chorus": 50.7,
 "rank": 35,
-"chorus": 50.7
+"cv": 2
 },
 {
 "id": "1810796703",
@@ -335,8 +351,9 @@
 ],
 "explicit": false,
 "seed": "Tate McRae|Just Keep Watching",
+"chorus": 22.7,
 "rank": 33,
-"chorus": 22.7
+"cv": 2
 },
 {
 "id": "956495495",
@@ -355,7 +372,8 @@
 ],
 "explicit": false,
 "seed": "Charli xcx|Boom Clap",
-"chorus": 34.0
+"chorus": 34.0,
+"cv": 2
 },
 {
 "id": "215933368",
@@ -373,7 +391,8 @@
 ],
 "explicit": false,
 "seed": "La Bouche|Be My Lover",
-"chorus": 79.9
+"chorus": 79.9,
+"cv": 2
 },
 {
 "id": "1201058113",
@@ -392,8 +411,9 @@
 ],
 "explicit": false,
 "seed": "Zara Larsson|Lush Life",
+"chorus": 8.9,
 "rank": 30,
-"chorus": 8.9
+"cv": 2
 },
 {
 "id": "1557970208",
@@ -411,7 +431,8 @@
 ],
 "explicit": false,
 "seed": "Studio Killers|Jenny",
-"chorus": 44.6
+"chorus": 37.1,
+"cv": 2
 },
 {
 "id": "1013032949",
@@ -430,8 +451,9 @@
 ],
 "explicit": false,
 "seed": "Katy Perry|The One That Got Away",
+"chorus": 41.0,
 "rank": 43,
-"chorus": 44.8
+"cv": 2
 },
 {
 "id": "1752214923",
@@ -451,7 +473,8 @@
 ],
 "explicit": false,
 "seed": "Sabrina Carpenter|Espresso",
-"chorus": 8.6
+"chorus": 8.6,
+"cv": 2
 },
 {
 "id": "1752214912",
@@ -469,7 +492,8 @@
 ],
 "explicit": false,
 "seed": "Sabrina Carpenter|Please Please Please",
-"chorus": 53.7
+"chorus": 53.7,
+"cv": 2
 },
 {
 "id": "1819377511",
@@ -488,7 +512,8 @@
 ],
 "explicit": false,
 "seed": "Sabrina Carpenter|Manchild",
-"chorus": 41.4
+"chorus": 41.4,
+"cv": 2
 },
 {
 "id": "1750307079",
@@ -506,7 +531,8 @@
 ],
 "explicit": false,
 "seed": "Sabrina Carpenter|Taste",
-"chorus": 29.9
+"chorus": 16.6,
+"cv": 2
 },
 {
 "id": "1468058171",
@@ -525,7 +551,8 @@
 ],
 "explicit": false,
 "seed": "Taylor Swift|Cruel Summer",
-"chorus": 31.6
+"chorus": 31.6,
+"cv": 2
 },
 {
 "id": "1528112370",
@@ -544,7 +571,8 @@
 ],
 "explicit": false,
 "seed": "Taylor Swift|august",
-"chorus": 26.8
+"chorus": 26.8,
+"cv": 2
 },
 {
 "id": "1528112362",
@@ -563,7 +591,8 @@
 ],
 "explicit": false,
 "seed": "Taylor Swift|cardigan",
-"chorus": 95.4
+"chorus": 51.0,
+"cv": 2
 },
 {
 "id": "1468058173",
@@ -581,7 +610,8 @@
 ],
 "explicit": false,
 "seed": "Taylor Swift|Lover",
-"chorus": 63.0
+"chorus": 63.0,
+"cv": 2
 },
 {
 "id": "1445882179",
@@ -600,7 +630,8 @@
 ],
 "explicit": false,
 "seed": "Taylor Swift|Style",
-"chorus": 211.4
+"chorus": 64.8,
+"cv": 2
 },
 {
 "id": "1440873516",
@@ -617,7 +648,8 @@
 ],
 "explicit": false,
 "seed": "Taylor Swift|22",
-"chorus": 38.2
+"chorus": 38.2,
+"cv": 2
 },
 {
 "id": "1544268298",
@@ -636,7 +668,8 @@
 ],
 "explicit": false,
 "seed": "Taylor Swift|willow",
-"chorus": 34.8
+"chorus": 34.8,
+"cv": 2
 },
 {
 "id": "1440724801",
@@ -654,7 +687,8 @@
 ],
 "explicit": false,
 "seed": "Taylor Swift|Enchanted",
-"chorus": 102.0
+"chorus": 102.0,
+"cv": 2
 },
 {
 "id": "1560735856",
@@ -672,7 +706,8 @@
 ],
 "explicit": false,
 "seed": "Olivia Rodrigo|good 4 u",
-"chorus": 40.8
+"chorus": 29.1,
+"cv": 2
 },
 {
 "id": "1560735847",
@@ -690,8 +725,9 @@
 ],
 "explicit": false,
 "seed": "Olivia Rodrigo|deja vu",
+"chorus": null,
 "rankUS": 18,
-"chorus": null
+"cv": 2
 },
 {
 "id": "1560735480",
@@ -709,7 +745,8 @@
 ],
 "explicit": false,
 "seed": "Olivia Rodrigo|drivers license",
-"chorus": 54.6
+"chorus": 54.6,
+"cv": 2
 },
 {
 "id": "1739659142",
@@ -728,7 +765,8 @@
 ],
 "explicit": false,
 "seed": "Billie Eilish|BIRDS OF A FEATHER",
-"chorus": 54.8
+"chorus": 54.8,
+"cv": 2
 },
 {
 "id": "1440899467",
@@ -746,7 +784,8 @@
 ],
 "explicit": false,
 "seed": "Billie Eilish|ocean eyes",
-"chorus": 181.7
+"chorus": 49.1,
+"cv": 2
 },
 {
 "id": "1739659140",
@@ -763,7 +802,8 @@
 ],
 "explicit": false,
 "seed": "Billie Eilish|LUNCH",
-"chorus": 5.4
+"chorus": 5.4,
+"cv": 2
 },
 {
 "id": "1440724870",
@@ -782,7 +822,8 @@
 ],
 "explicit": false,
 "seed": "Lana Del Rey|Summertime Sadness",
-"chorus": 17.6
+"chorus": 17.6,
+"cv": 2
 },
 {
 "id": "1440857081",
@@ -800,7 +841,8 @@
 ],
 "explicit": false,
 "seed": "Lana Del Rey|Young and Beautiful",
-"chorus": 49.8
+"chorus": 49.8,
+"cv": 2
 },
 {
 "id": "1442452473",
@@ -818,7 +860,8 @@
 ],
 "explicit": false,
 "seed": "Lana Del Rey|Diet Mountain Dew",
-"chorus": 10.7
+"chorus": 2.5,
+"cv": 2
 },
 {
 "id": "1775581103",
@@ -836,7 +879,8 @@
 ],
 "explicit": false,
 "seed": "Gracie Abrams|That's So True",
-"chorus": 27.3
+"chorus": 27.3,
+"cv": 2
 },
 {
 "id": "1770861177",
@@ -854,7 +898,8 @@
 ],
 "explicit": false,
 "seed": "Gracie Abrams|I Love You, I'm Sorry",
-"chorus": 146.9
+"chorus": 47.5,
+"cv": 2
 },
 {
 "id": "1737497080",
@@ -872,7 +917,8 @@
 ],
 "explicit": false,
 "seed": "Chappell Roan|Good Luck, Babe!",
-"chorus": 45.3
+"chorus": 41.1,
+"cv": 2
 },
 {
 "id": "1675173768",
@@ -891,7 +937,8 @@
 ],
 "explicit": false,
 "seed": "Chappell Roan|Pink Pony Club",
-"chorus": 53.1
+"chorus": 53.1,
+"cv": 2
 },
 {
 "id": "1762679426",
@@ -910,7 +957,8 @@
 ],
 "explicit": false,
 "seed": "Charli xcx|360",
-"chorus": 24.7
+"chorus": 24.7,
+"cv": 2
 },
 {
 "id": "1767863505",
@@ -928,7 +976,8 @@
 ],
 "explicit": false,
 "seed": "Charli xcx|Apple",
-"chorus": 24.1
+"chorus": 24.1,
+"cv": 2
 },
 {
 "id": "1551800727",
@@ -946,7 +995,8 @@
 ],
 "explicit": false,
 "seed": "Dua Lipa|Levitating",
-"chorus": 41.8
+"chorus": 28.6,
+"cv": 2
 },
 {
 "id": "1715337251",
@@ -964,7 +1014,8 @@
 ],
 "explicit": false,
 "seed": "Dua Lipa|Houdini",
-"chorus": 18.6
+"chorus": 18.6,
+"cv": 2
 },
 {
 "id": "1615585008",
@@ -982,7 +1033,8 @@
 ],
 "explicit": false,
 "seed": "Harry Styles|As It Was",
-"chorus": 143.0
+"chorus": 44.3,
+"cv": 2
 },
 {
 "id": "1485802967",
@@ -1001,7 +1053,8 @@
 ],
 "explicit": false,
 "seed": "Harry Styles|Watermelon Sugar",
-"chorus": 35.4
+"chorus": 35.4,
+"cv": 2
 },
 {
 "id": "1485802966",
@@ -1020,7 +1073,8 @@
 ],
 "explicit": false,
 "seed": "Harry Styles|Golden",
-"chorus": 66.8
+"chorus": 66.8,
+"cv": 2
 },
 {
 "id": "1226034393",
@@ -1038,7 +1092,8 @@
 ],
 "explicit": false,
 "seed": "Harry Styles|Sign of the Times",
-"chorus": 164.7
+"chorus": 68.6,
+"cv": 2
 },
 {
 "id": "1702906535",
@@ -1057,7 +1112,8 @@
 ],
 "explicit": false,
 "seed": "Miley Cyrus|Flowers",
-"chorus": 89.5
+"chorus": 28.5,
+"cv": 2
 },
 {
 "id": "1445007713",
@@ -1076,7 +1132,8 @@
 ],
 "explicit": false,
 "seed": "Miley Cyrus|Party in the U.S.A.",
-"chorus": 114.8
+"chorus": 52.7,
+"cv": 2
 },
 {
 "id": "1546390013",
@@ -1095,7 +1152,8 @@
 ],
 "explicit": false,
 "seed": "SZA|Good Days",
-"chorus": 68.0
+"chorus": 68.0,
+"cv": 2
 },
 {
 "id": "1657869393",
@@ -1113,7 +1171,8 @@
 ],
 "explicit": false,
 "seed": "SZA|Kill Bill",
-"chorus": 31.7
+"chorus": 20.5,
+"cv": 2
 },
 {
 "id": "1704183239",
@@ -1131,8 +1190,9 @@
 ],
 "explicit": false,
 "seed": "SZA|Snooze",
+"chorus": 39.8,
 "rankUS": 33,
-"chorus": 39.8
+"cv": 2
 },
 {
 "id": "1499386265",
@@ -1151,7 +1211,8 @@
 ],
 "explicit": false,
 "seed": "The Weeknd|Blinding Lights",
-"chorus": 56.3
+"chorus": 53.5,
+"cv": 2
 },
 {
 "id": "1440870395",
@@ -1169,7 +1230,8 @@
 ],
 "explicit": false,
 "seed": "The Weeknd|Die For You",
-"chorus": 86.2
+"chorus": 81.6,
+"cv": 2
 },
 {
 "id": "1512329645",
@@ -1187,7 +1249,8 @@
 ],
 "explicit": false,
 "seed": "Doja Cat|Say So",
-"chorus": 10.5
+"chorus": 10.5,
+"cv": 2
 },
 {
 "id": "1725878242",
@@ -1205,7 +1268,8 @@
 ],
 "explicit": false,
 "seed": "Ariana Grande|we can't be friends",
-"chorus": 39.3
+"chorus": 39.3,
+"cv": 2
 },
 {
 "id": "1417177301",
@@ -1223,7 +1287,8 @@
 ],
 "explicit": false,
 "seed": "Rihanna|Diamonds",
-"chorus": 51.1
+"chorus": 49.2,
+"cv": 2
 },
 {
 "id": "1443062143",
@@ -1241,7 +1306,8 @@
 ],
 "explicit": false,
 "seed": "Rihanna|We Found Love",
-"chorus": 37.6
+"chorus": 33.0,
+"cv": 2
 },
 {
 "id": "1146195714",
@@ -1260,7 +1326,8 @@
 ],
 "explicit": false,
 "seed": "Frank Ocean|Pink + White",
-"chorus": 53.6
+"chorus": 53.6,
+"cv": 2
 },
 {
 "id": "1440838708",
@@ -1278,7 +1345,8 @@
 ],
 "explicit": false,
 "seed": "Tame Impala|New Person, Same Old Mistakes",
-"chorus": 222.4
+"chorus": null,
+"cv": 2
 },
 {
 "id": "663098065",
@@ -1296,7 +1364,8 @@
 ],
 "explicit": false,
 "seed": "Arctic Monkeys|I Wanna Be Yours",
-"chorus": 46.2
+"chorus": 46.2,
+"cv": 2
 },
 {
 "id": "251127052",
@@ -1314,7 +1383,8 @@
 ],
 "explicit": false,
 "seed": "Arctic Monkeys|505",
-"chorus": 12.2
+"chorus": 12.2,
+"cv": 2
 },
 {
 "id": "635016640",
@@ -1333,7 +1403,8 @@
 ],
 "explicit": false,
 "seed": "The Neighbourhood|Sweater Weather",
-"chorus": 53.1
+"chorus": 53.1,
+"cv": 2
 },
 {
 "id": "1733904814",
@@ -1351,7 +1422,8 @@
 ],
 "explicit": false,
 "seed": "Hozier|Too Sweet",
-"chorus": 68.3
+"chorus": 68.3,
+"cv": 2
 },
 {
 "id": "1440855040",
@@ -1369,7 +1441,8 @@
 ],
 "explicit": false,
 "seed": "Hozier|Work Song",
-"chorus": 64.0
+"chorus": 64.0,
+"cv": 2
 },
 {
 "id": "1632285403",
@@ -1387,7 +1460,8 @@
 ],
 "explicit": false,
 "seed": "Noah Kahan|Stick Season",
-"chorus": 37.5
+"chorus": 37.5,
+"cv": 2
 },
 {
 "id": "1620419734",
@@ -1405,7 +1479,8 @@
 ],
 "explicit": false,
 "seed": "Zach Bryan|Something in the Orange",
-"chorus": 90.1
+"chorus": 90.1,
+"cv": 2
 },
 {
 "id": "1806531961",
@@ -1424,7 +1499,8 @@
 ],
 "explicit": false,
 "seed": "Lord Huron|The Night We Met",
-"chorus": 152.8
+"chorus": 87.6,
+"cv": 2
 },
 {
 "id": "1256607810",
@@ -1442,7 +1518,8 @@
 ],
 "explicit": false,
 "seed": "Phoebe Bridgers|Motion Sickness",
-"chorus": 63.9
+"chorus": 63.9,
+"cv": 2
 },
 {
 "id": "1667888656",
@@ -1460,7 +1537,8 @@
 ],
 "explicit": false,
 "seed": "beabadoobee|Glue Song",
-"chorus": 12.4
+"chorus": null,
+"cv": 2
 },
 {
 "id": "1682357121",
@@ -1479,7 +1557,8 @@
 ],
 "explicit": false,
 "seed": "Laufey|From the Start",
-"chorus": 55.2
+"chorus": 55.2,
+"cv": 2
 },
 {
 "id": "1605209279",
@@ -1497,7 +1576,8 @@
 ],
 "explicit": false,
 "seed": "Laufey|Valentine",
-"chorus": 50.1
+"chorus": 50.1,
+"cv": 2
 },
 {
 "id": "1742301428",
@@ -1515,7 +1595,8 @@
 ],
 "explicit": false,
 "seed": "Clairo|Juna",
-"chorus": 45.5
+"chorus": 45.5,
+"cv": 2
 },
 {
 "id": "1893175139",
@@ -1533,7 +1614,8 @@
 ],
 "explicit": false,
 "seed": "Clairo|Sofia",
-"chorus": 16.6
+"chorus": 16.6,
+"cv": 2
 },
 {
 "id": "1719975688",
@@ -1551,7 +1633,8 @@
 ],
 "explicit": false,
 "seed": "Men I Trust|Show Me How",
-"chorus": 68.5
+"chorus": 68.5,
+"cv": 2
 },
 {
 "id": "1217977755",
@@ -1569,7 +1652,8 @@
 ],
 "explicit": false,
 "seed": "Cigarettes After Sex|Apocalypse",
-"chorus": 184.8
+"chorus": 54.7,
+"cv": 2
 },
 {
 "id": "1440848810",
@@ -1588,7 +1672,8 @@
 ],
 "explicit": false,
 "seed": "Mazzy Star|Fade Into You",
-"chorus": 93.5
+"chorus": 93.5,
+"cv": 2
 },
 {
 "id": "1672227410",
@@ -1607,7 +1692,8 @@
 ],
 "explicit": false,
 "seed": "Novo Amor|Anchor",
-"chorus": 50.3
+"chorus": 50.3,
+"cv": 2
 },
 {
 "id": "1087854058",
@@ -1625,7 +1711,8 @@
 ],
 "explicit": false,
 "seed": "RY X|Berlin",
-"chorus": null
+"chorus": null,
+"cv": 2
 },
 {
 "id": "1674217008",
@@ -1643,7 +1730,8 @@
 ],
 "explicit": false,
 "seed": "M83|Midnight City",
-"chorus": 138.5
+"chorus": null,
+"cv": 2
 },
 {
 "id": "1444044841",
@@ -1661,7 +1749,8 @@
 ],
 "explicit": false,
 "seed": "Mumford & Sons|I Will Wait",
-"chorus": 126.6
+"chorus": 62.0,
+"cv": 2
 },
 {
 "id": "1590616505",
@@ -1679,7 +1768,8 @@
 ],
 "explicit": false,
 "seed": "Of Monsters and Men|Little Talks",
-"chorus": 3.4
+"chorus": 3.4,
+"cv": 2
 },
 {
 "id": "1762713072",
@@ -1698,7 +1788,8 @@
 ],
 "explicit": false,
 "seed": "Vance Joy|Riptide",
-"chorus": 38.5
+"chorus": 35.6,
+"cv": 2
 },
 {
 "id": "1122782283",
@@ -1717,7 +1808,8 @@
 ],
 "explicit": false,
 "seed": "Coldplay|Yellow",
-"chorus": 80.4
+"chorus": 33.4,
+"cv": 2
 },
 {
 "id": "829910927",
@@ -1736,7 +1828,8 @@
 ],
 "explicit": false,
 "seed": "Coldplay|A Sky Full of Stars",
-"chorus": 55.5
+"chorus": 55.5,
+"cv": 2
 },
 {
 "id": "1122773680",
@@ -1755,8 +1848,9 @@
 ],
 "explicit": false,
 "seed": "Coldplay|Viva La Vida",
+"chorus": 69.1,
 "rank": 48,
-"chorus": 69.1
+"cv": 2
 },
 {
 "id": "726373148",
@@ -1774,7 +1868,8 @@
 ],
 "explicit": false,
 "seed": "Coldplay|Paradise",
-"chorus": 158.0
+"chorus": 144.2,
+"cv": 2
 },
 {
 "id": "1440862803",
@@ -1792,8 +1887,9 @@
 ],
 "explicit": false,
 "seed": "OneRepublic|Counting Stars",
+"chorus": 0.5,
 "rank": 49,
-"chorus": 0.5
+"cv": 2
 },
 {
 "id": "1621817894",
@@ -1812,7 +1908,8 @@
 ],
 "explicit": false,
 "seed": "OneRepublic|I Ain't Worried",
-"chorus": 22.2
+"chorus": 19.3,
+"cv": 2
 },
 {
 "id": "1193700923",
@@ -1829,8 +1926,9 @@
 ],
 "explicit": false,
 "seed": "Ed Sheeran|Shape of You",
+"chorus": 45.3,
 "rank": 46,
-"chorus": 50.8
+"cv": 2
 },
 {
 "id": "858512630",
@@ -1848,7 +1946,8 @@
 ],
 "explicit": false,
 "seed": "Ed Sheeran|Photograph",
-"chorus": 180.1
+"chorus": null,
+"cv": 2
 },
 {
 "id": "1440650961",
@@ -1866,8 +1965,9 @@
 ],
 "explicit": false,
 "seed": "Justin Bieber|Beauty and a Beat",
+"chorus": 30.4,
 "rank": 27,
-"chorus": 37.6
+"cv": 2
 },
 {
 "id": "1526194192",
@@ -1885,8 +1985,9 @@
 ],
 "explicit": false,
 "seed": "The Killers|Mr. Brightside",
+"chorus": 63.1,
 "rank": 7,
-"chorus": 63.1
+"cv": 2
 },
 {
 "id": "528437613",
@@ -1904,8 +2005,9 @@
 ],
 "explicit": false,
 "seed": "LINKIN PARK|In the End",
+"chorus": 51.0,
 "rank": 37,
-"chorus": 54.8
+"cv": 2
 },
 {
 "id": "1517520101",
@@ -1923,8 +2025,9 @@
 ],
 "explicit": false,
 "seed": "Oasis|Wonderwall",
+"chorus": 92.8,
 "rank": 50,
-"chorus": 92.8
+"cv": 2
 },
 {
 "id": "466738077",
@@ -1942,8 +2045,9 @@
 ],
 "explicit": false,
 "seed": "Journey|Don't Stop Believin'",
+"chorus": 76.8,
 "rank": 40,
-"chorus": 76.8
+"cv": 2
 },
 {
 "id": "594061856",
@@ -1962,7 +2066,8 @@
 ],
 "explicit": false,
 "seed": "Fleetwood Mac|Dreams",
-"chorus": 67.9
+"chorus": 67.9,
+"cv": 2
 },
 {
 "id": "202272247",
@@ -1981,7 +2086,8 @@
 ],
 "explicit": false,
 "seed": "Fleetwood Mac|Everywhere",
-"chorus": 50.1
+"chorus": 50.1,
+"cv": 2
 },
 {
 "id": "309646673",
@@ -1999,7 +2105,8 @@
 ],
 "explicit": false,
 "seed": "Fleetwood Mac|Landslide",
-"chorus": 71.6
+"chorus": 71.6,
+"cv": 2
 },
 {
 "id": "1440816837",
@@ -2018,7 +2125,8 @@
 ],
 "explicit": false,
 "seed": "ABBA|Dancing Queen",
-"chorus": 25.2
+"chorus": 25.2,
+"cv": 2
 },
 {
 "id": "1440817183",
@@ -2036,7 +2144,8 @@
 ],
 "explicit": false,
 "seed": "ABBA|Gimme! Gimme! Gimme! (A Man After Midnight)",
-"chorus": 56.3
+"chorus": 56.3,
+"cv": 2
 },
 {
 "id": "840431935",
@@ -2054,7 +2163,8 @@
 ],
 "explicit": false,
 "seed": "Whitney Houston|I Wanna Dance with Somebody (Who Loves Me)",
-"chorus": 62.4
+"chorus": 62.4,
+"cv": 2
 },
 {
 "id": "795192833",
@@ -2072,7 +2182,8 @@
 ],
 "explicit": false,
 "seed": "Cyndi Lauper|Girls Just Want to Have Fun",
-"chorus": 68.4
+"chorus": 58.2,
+"cv": 2
 },
 {
 "id": "1456444818",
@@ -2091,7 +2202,8 @@
 ],
 "explicit": false,
 "seed": "Earth, Wind & Fire|September",
-"chorus": 50.1
+"chorus": 48.5,
+"cv": 2
 },
 {
 "id": "1441133289",
@@ -2109,7 +2221,8 @@
 ],
 "explicit": false,
 "seed": "The Beatles|Here Comes the Sun",
-"chorus": 42.9
+"chorus": 42.9,
+"cv": 2
 },
 {
 "id": "989376634",
@@ -2127,7 +2240,8 @@
 ],
 "explicit": false,
 "seed": "Bill Withers|Lovely Day",
-"chorus": 48.4
+"chorus": 48.4,
+"cv": 2
 },
 {
 "id": "293521573",
@@ -2145,7 +2259,8 @@
 ],
 "explicit": false,
 "seed": "Bill Withers|Ain't No Sunshine",
-"chorus": 0.8
+"chorus": 0.8,
+"cv": 2
 },
 {
 "id": "6829016315",
@@ -2163,7 +2278,8 @@
 ],
 "explicit": false,
 "seed": "Stevie Wonder|Isn't She Lovely",
-"chorus": 37.2
+"chorus": 37.2,
+"cv": 2
 },
 {
 "id": "6781079518",
@@ -2181,7 +2297,8 @@
 ],
 "explicit": false,
 "seed": "Queen|Don't Stop Me Now",
-"chorus": 51.9
+"chorus": 51.9,
+"cv": 2
 },
 {
 "id": "1440825289",
@@ -2199,7 +2316,8 @@
 ],
 "explicit": false,
 "seed": "Tears for Fears|Everybody Wants to Rule the World",
-"chorus": 206.6
+"chorus": 52.4,
+"cv": 2
 },
 {
 "id": "185717604",
@@ -2218,7 +2336,8 @@
 ],
 "explicit": false,
 "seed": "Toto|Africa",
-"chorus": 76.8
+"chorus": 76.8,
+"cv": 2
 },
 {
 "id": "380907765",
@@ -2236,7 +2355,8 @@
 ],
 "explicit": false,
 "seed": "a-ha|Take On Me",
-"chorus": 54.2
+"chorus": 54.2,
+"cv": 2
 },
 {
 "id": "79565507",
@@ -2254,7 +2374,8 @@
 ],
 "explicit": false,
 "seed": "Tracy Chapman|Fast Car",
-"chorus": 124.5
+"chorus": 103.8,
+"cv": 2
 },
 {
 "id": "1109658204",
@@ -2272,7 +2393,8 @@
 ],
 "explicit": false,
 "seed": "The Goo Goo Dolls|Iris",
-"chorus": 49.1
+"chorus": 49.1,
+"cv": 2
 },
 {
 "id": "1440735263",
@@ -2290,7 +2412,8 @@
 ],
 "explicit": false,
 "seed": "The Cranberries|Linger",
-"chorus": 94.5
+"chorus": 94.5,
+"cv": 2
 },
 {
 "id": "430514893",
@@ -2309,7 +2432,8 @@
 ],
 "explicit": false,
 "seed": "Natasha Bedingfield|Unwritten",
-"chorus": 139.9
+"chorus": 46.7,
+"cv": 2
 },
 {
 "id": "1443906605",
@@ -2327,7 +2451,8 @@
 ],
 "explicit": false,
 "seed": "Vanessa Carlton|A Thousand Miles",
-"chorus": 37.5
+"chorus": 37.5,
+"cv": 2
 },
 {
 "id": "1445855879",
@@ -2345,7 +2470,8 @@
 ],
 "explicit": false,
 "seed": "Nelly Furtado|Say It Right",
-"chorus": 15.1
+"chorus": 15.1,
+"cv": 2
 },
 {
 "id": "1444013870",
@@ -2362,7 +2488,8 @@
 ],
 "explicit": false,
 "seed": "Gwen Stefani|The Sweet Escape",
-"chorus": 47.1
+"chorus": 17.0,
+"cv": 2
 },
 {
 "id": "315025823",
@@ -2379,7 +2506,8 @@
 ],
 "explicit": false,
 "seed": "Avril Lavigne|Complicated",
-"chorus": 65.1
+"chorus": 55.6,
+"cv": 2
 },
 {
 "id": "578034309",
@@ -2397,7 +2525,8 @@
 ],
 "explicit": false,
 "seed": "Justin Timberlake|SexyBack",
-"chorus": 43.5
+"chorus": 39.5,
+"cv": 2
 },
 {
 "id": "254685026",
@@ -2414,7 +2543,8 @@
 ],
 "explicit": false,
 "seed": "Survivor|Eye of the Tiger",
-"chorus": 83.4
+"chorus": 83.4,
+"cv": 2
 },
 {
 "id": "1442846328",
@@ -2432,7 +2562,8 @@
 ],
 "explicit": false,
 "seed": "Kanye West|Stronger",
-"chorus": 203.7
+"chorus": 5.0,
+"cv": 2
 },
 {
 "id": "1440903439",
@@ -2449,7 +2580,8 @@
 ],
 "explicit": false,
 "seed": "Eminem|Lose Yourself",
-"chorus": 97.8
+"chorus": 97.8,
+"cv": 2
 },
 {
 "id": "1562923813",
@@ -2467,7 +2599,8 @@
 ],
 "explicit": false,
 "seed": "Dean Martin|That's Amore",
-"chorus": 25.6
+"chorus": 25.6,
+"cv": 2
 },
 {
 "id": "539447092",
@@ -2485,7 +2618,8 @@
 ],
 "explicit": false,
 "seed": "Louis Prima|Buona Sera",
-"chorus": 43.5
+"chorus": 43.5,
+"cv": 2
 },
 {
 "id": "723351644",
@@ -2502,7 +2636,8 @@
 ],
 "explicit": false,
 "seed": "Baha Men|Who Let the Dogs Out",
-"chorus": 143.1
+"chorus": 0.5,
+"cv": 2
 },
 {
 "id": "295287707",
@@ -2520,7 +2655,8 @@
 ],
 "explicit": false,
 "seed": "Harry Belafonte|Jump in the Line",
-"chorus": 41.3
+"chorus": 41.3,
+"cv": 2
 },
 {
 "id": "6920394",
@@ -2539,7 +2675,8 @@
 ],
 "explicit": false,
 "seed": "Israel Kamakawiwoʻole|Somewhere Over the Rainbow",
-"chorus": 25.8
+"chorus": 25.8,
+"cv": 2
 },
 {
 "id": "1440787254",
@@ -2558,7 +2695,8 @@
 ],
 "explicit": false,
 "seed": "Louis Armstrong|What a Wonderful World",
-"chorus": 19.5
+"chorus": 19.5,
+"cv": 2
 },
 {
 "id": "1452873021",
@@ -2575,7 +2713,8 @@
 ],
 "explicit": false,
 "seed": "Randy Newman|You've Got a Friend in Me",
-"chorus": 36.3
+"chorus": 36.3,
+"cv": 2
 },
 {
 "id": "1194669394",
@@ -2593,7 +2732,8 @@
 ],
 "explicit": false,
 "seed": "Fabrizio Paterlini|Rue des Trois Frères",
-"chorus": null
+"chorus": null,
+"cv": 2
 },
 {
 "id": "1480780254",
@@ -2610,9 +2750,10 @@
 ],
 "explicit": false,
 "seed": "Mariah Carey|All I Want for Christmas Is You",
+"chorus": 24.3,
 "rank": 11,
 "rankUS": 37,
-"chorus": 28.6
+"cv": 2
 },
 {
 "id": "6844176737",
@@ -2629,8 +2770,9 @@
 ],
 "explicit": false,
 "seed": "Wham!|Last Christmas",
+"chorus": 35.9,
 "rank": 25,
-"chorus": 35.9
+"cv": 2
 },
 {
 "id": "1444319982",
@@ -2647,8 +2789,9 @@
 ],
 "explicit": false,
 "seed": "Ariana Grande|Santa Tell Me",
+"chorus": 10.8,
 "rank": 16,
-"chorus": 14.9
+"cv": 2
 },
 {
 "id": "1440098017",
@@ -2665,8 +2808,9 @@
 ],
 "explicit": false,
 "seed": "Sia|Snowman",
+"chorus": 48.3,
 "rank": 13,
-"chorus": 48.3
+"cv": 2
 },
 {
 "id": "1457353480",
@@ -2682,7 +2826,8 @@
 ],
 "explicit": false,
 "seed": "Bobby Helms|Jingle Bell Rock",
-"chorus": 24.0
+"chorus": 24.0,
+"cv": 2
 },
 {
 "id": "669854831",
@@ -2699,8 +2844,9 @@
 ],
 "explicit": false,
 "seed": "Michael Bublé|It's Beginning To Look a Lot Like Christmas",
+"chorus": 56.2,
 "rank": 24,
-"chorus": 153.2
+"cv": 2
 },
 {
 "id": "1444206841",
@@ -2717,7 +2863,8 @@
 ],
 "explicit": false,
 "seed": "ABBA|Happy New Year",
-"chorus": 44.2
+"chorus": 44.2,
+"cv": 2
 },
 {
 "id": "1440934434",
@@ -2735,7 +2882,8 @@
 ],
 "explicit": false,
 "seed": "Taylor Swift|New Year's Day",
-"chorus": 61.2
+"chorus": 20.9,
+"cv": 2
 },
 {
 "id": "1013032034",
@@ -2753,7 +2901,8 @@
 ],
 "explicit": false,
 "seed": "Katy Perry|Firework",
-"chorus": 53.4
+"chorus": 46.4,
+"cv": 2
 },
 {
 "id": "6850137719",
@@ -2772,8 +2921,9 @@
 ],
 "explicit": false,
 "seed": "Pashanim|liegen bleiben freestyle",
+"chorus": null,
 "rank": 14,
-"chorus": null
+"cv": 2
 },
 {
 "id": "1512773990",
@@ -2791,7 +2941,8 @@
 ],
 "explicit": false,
 "seed": "Pashanim|Airwaves",
-"chorus": 58.1
+"chorus": 58.1,
+"cv": 2
 },
 {
 "id": "6824513842",
@@ -2808,8 +2959,9 @@
 ],
 "explicit": false,
 "seed": "Helene Fischer|WAS HAST DU MIT MIR GEMACHT",
+"chorus": 23.0,
 "rank": 10,
-"chorus": 23.0
+"cv": 2
 },
 {
 "id": "1702012735",
@@ -2827,7 +2979,8 @@
 ],
 "explicit": false,
 "seed": "AYLIVA|Hässlich",
-"chorus": 35.6
+"chorus": 35.6,
+"cv": 2
 },
 {
 "id": "1677863349",
@@ -2845,7 +2998,8 @@
 ],
 "explicit": false,
 "seed": "Apache 207 & Udo Lindenberg|Komet",
-"chorus": 40.9
+"chorus": 40.9,
+"cv": 2
 },
 {
 "id": "1636729980",
@@ -2864,7 +3018,8 @@
 ],
 "explicit": false,
 "seed": "Nina Chuba|Wildberry Lillet",
-"chorus": 0.1
+"chorus": 0.1,
+"cv": 2
 },
 {
 "id": "1651865164",
@@ -2883,7 +3038,8 @@
 ],
 "explicit": false,
 "seed": "Nina Chuba|Mangos mit Chili",
-"chorus": 41.5
+"chorus": 41.5,
+"cv": 2
 },
 {
 "id": "1792022106",
@@ -2901,7 +3057,8 @@
 ],
 "explicit": false,
 "seed": "Zartmann|tau mich auf",
-"chorus": 30.7
+"chorus": 30.7,
+"cv": 2
 },
 {
 "id": "1745766986",
@@ -2919,7 +3076,8 @@
 ],
 "explicit": false,
 "seed": "Zartmann|wie du manchmal fehlst",
-"chorus": 12.7
+"chorus": 12.7,
+"cv": 2
 },
 {
 "id": "1453973051",
@@ -2937,7 +3095,8 @@
 ],
 "explicit": false,
 "seed": "Provinz|Reicht dir das",
-"chorus": 42.6
+"chorus": 42.6,
+"cv": 2
 },
 {
 "id": "1444402185",
@@ -2955,7 +3114,8 @@
 ],
 "explicit": false,
 "seed": "AnnenMayKantereit|Oft gefragt",
-"chorus": 9.7
+"chorus": 9.7,
+"cv": 2
 },
 {
 "id": "1496788023",
@@ -2973,7 +3133,8 @@
 ],
 "explicit": false,
 "seed": "AnnenMayKantereit|Ausgehen",
-"chorus": 20.4
+"chorus": 20.4,
+"cv": 2
 },
 {
 "id": "1469197651",
@@ -2991,7 +3152,8 @@
 ],
 "explicit": false,
 "seed": "AnnenMayKantereit|Tom's Diner",
-"chorus": 148.2
+"chorus": 148.2,
+"cv": 2
 },
 {
 "id": "1444402053",
@@ -3009,7 +3171,8 @@
 ],
 "explicit": false,
 "seed": "AnnenMayKantereit|21, 22, 23",
-"chorus": 4.9
+"chorus": 4.9,
+"cv": 2
 },
 {
 "id": "1104931553",
@@ -3027,7 +3190,8 @@
 ],
 "explicit": false,
 "seed": "Von Wegen Lisbeth|Wenn du tanzt",
-"chorus": 93.2
+"chorus": 93.2,
+"cv": 2
 },
 {
 "id": "1440952452",
@@ -3045,7 +3209,8 @@
 ],
 "explicit": false,
 "seed": "Bilderbuch|Bungalow",
-"chorus": 42.8
+"chorus": 42.8,
+"cv": 2
 },
 {
 "id": "1753103519",
@@ -3063,7 +3228,8 @@
 ],
 "explicit": false,
 "seed": "Wanda|Bologna",
-"chorus": 35.6
+"chorus": 35.6,
+"cv": 2
 },
 {
 "id": "691514070",
@@ -3081,7 +3247,8 @@
 ],
 "explicit": false,
 "seed": "Cro|Easy",
-"chorus": 50.5
+"chorus": 45.1,
+"cv": 2
 },
 {
 "id": "1806154713",
@@ -3099,7 +3266,8 @@
 ],
 "explicit": false,
 "seed": "Cro|Traum",
-"chorus": 47.4
+"chorus": 47.4,
+"cv": 2
 },
 {
 "id": "291805245",
@@ -3118,7 +3286,8 @@
 ],
 "explicit": false,
 "seed": "Peter Fox|Haus am See",
-"chorus": 61.5
+"chorus": 61.5,
+"cv": 2
 },
 {
 "id": "291805244",
@@ -3136,7 +3305,8 @@
 ],
 "explicit": false,
 "seed": "Peter Fox|Schwarz zu Blau",
-"chorus": 76.9
+"chorus": 76.9,
+"cv": 2
 },
 {
 "id": "1509213896",
@@ -3154,7 +3324,8 @@
 ],
 "explicit": false,
 "seed": "Clueso|Gewinner",
-"chorus": 105.0
+"chorus": 105.0,
+"cv": 2
 },
 {
 "id": "1509200309",
@@ -3172,7 +3343,8 @@
 ],
 "explicit": false,
 "seed": "Clueso|Chicago",
-"chorus": null
+"chorus": null,
+"cv": 2
 },
 {
 "id": "402002402",
@@ -3189,7 +3361,8 @@
 ],
 "explicit": false,
 "seed": "SDP & Joshi Mizu|Ne Leiche",
-"chorus": 6.8
+"chorus": 6.8,
+"cv": 2
 },
 {
 "id": "1440779231",
@@ -3207,7 +3380,8 @@
 ],
 "explicit": false,
 "seed": "Kraftklub|Songs für Liam",
-"chorus": 140.9
+"chorus": 43.2,
+"cv": 2
 },
 {
 "id": "860478375",
@@ -3225,7 +3399,8 @@
 ],
 "explicit": false,
 "seed": "Mark Forster|Au Revoir",
-"chorus": 178.1
+"chorus": 55.7,
+"cv": 2
 },
 {
 "id": "1679997478",
@@ -3243,7 +3418,8 @@
 ],
 "explicit": false,
 "seed": "Philipp Poisel|Eiserner Steg",
-"chorus": 68.6
+"chorus": 64.3,
+"cv": 2
 },
 {
 "id": "1746489554",
@@ -3261,7 +3437,8 @@
 ],
 "explicit": false,
 "seed": "Philipp Poisel|Wie soll ein Mensch das ertragen",
-"chorus": 80.2
+"chorus": 80.2,
+"cv": 2
 },
 {
 "id": "1440860869",
@@ -3279,7 +3456,8 @@
 ],
 "explicit": false,
 "seed": "Andreas Bourani|Auf uns",
-"chorus": 35.6
+"chorus": 35.6,
+"cv": 2
 },
 {
 "id": "1446013598",
@@ -3297,7 +3475,8 @@
 ],
 "explicit": false,
 "seed": "Nena|99 Luftballons",
-"chorus": 13.1
+"chorus": 70.8,
+"cv": 2
 },
 {
 "id": "1053192527",
@@ -3314,7 +3493,8 @@
 ],
 "explicit": false,
 "seed": "Joris|Herz über Kopf",
-"chorus": 47.5
+"chorus": 40.4,
+"cv": 2
 },
 {
 "id": "679555798",
@@ -3332,7 +3512,8 @@
 ],
 "explicit": false,
 "seed": "Casper|Im Ascheregen",
-"chorus": 251.2
+"chorus": null,
+"cv": 2
 },
 {
 "id": "275609053",
@@ -3350,7 +3531,8 @@
 ],
 "explicit": false,
 "seed": "Münchener Freiheit|Ohne Dich (schlaf ich heut Nacht nicht ein)",
-"chorus": 58.2
+"chorus": 54.6,
+"cv": 2
 },
 {
 "id": "6839980489",
@@ -3369,7 +3551,8 @@
 ],
 "explicit": false,
 "rank": 2,
-"chorus": 96.0
+"cv": 2,
+"chorus": 0.0
 },
 {
 "id": "6812477273",
@@ -3386,6 +3569,7 @@
 ],
 "explicit": false,
 "rank": 3,
+"cv": 2,
 "chorus": 65.2
 },
 {
@@ -3396,15 +3580,15 @@
 "preview": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview221/v4/bc/12/16/bc1216cc-2bf4-50bb-4c0c-5e8e35af4956/mzaf_8639752043463104651.plus.aac.p.m4a",
 "url": "https://music.apple.com/de/album/y-y-sag-nochmal/6841126238?i=6841126240&uo=4",
 "ms": 139013,
-"kind": "trend",
+"kind": "deutsch",
 "tags": [
-"selbstbewusst",
-"auto",
+"stadt",
 "nacht",
-"stadt"
+"auto"
 ],
 "explicit": true,
 "rank": 4,
+"cv": 2,
 "chorus": null
 },
 {
@@ -3422,7 +3606,8 @@
 ],
 "explicit": false,
 "rank": 6,
-"chorus": 62.2
+"cv": 2,
+"chorus": 0.9
 },
 {
 "id": "6831576247",
@@ -3434,12 +3619,15 @@
 "ms": 153290,
 "kind": "trend",
 "tags": [
+"liebe",
 "vertraeumt",
-"stadt"
+"nacht",
+"drinnen"
 ],
 "explicit": true,
 "rank": 8,
-"chorus": 59.9
+"cv": 2,
+"chorus": 50.2
 },
 {
 "id": "6844284371",
@@ -3449,15 +3637,15 @@
 "preview": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview211/v4/47/fe/37/47fe37ac-89ea-5247-a864-d0f1518a370e/mzaf_8794274734880885290.plus.aac.p.m4a",
 "url": "https://music.apple.com/de/album/her/6844284369?i=6844284371&uo=4",
 "ms": 167742,
-"kind": "trend",
+"kind": "deutsch",
 "tags": [
 "selbstbewusst",
-"auto",
-"nacht",
-"stadt"
+"outfit",
+"nacht"
 ],
 "explicit": true,
 "rank": 12,
+"cv": 2,
 "chorus": 9.5
 },
 {
@@ -3468,15 +3656,15 @@
 "preview": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview211/v4/6f/4c/5d/6f4c5db7-248c-acbd-99c2-408966d9652d/mzaf_10449641371468273136.plus.aac.p.m4a",
 "url": "https://music.apple.com/de/album/chanel-charmant/6850137355?i=6850137720&uo=4",
 "ms": 130000,
-"kind": "trend",
+"kind": "deutsch",
 "tags": [
-"selbstbewusst",
-"auto",
-"nacht",
-"stadt"
+"outfit",
+"stadt",
+"selbstbewusst"
 ],
 "explicit": true,
 "rank": 20,
+"cv": 2,
 "chorus": null
 },
 {
@@ -3494,6 +3682,7 @@
 ],
 "explicit": false,
 "rank": 26,
+"cv": 2,
 "chorus": 16.4
 },
 {
@@ -3504,15 +3693,15 @@
 "preview": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview211/v4/8d/ff/21/8dff2174-f3ec-8ab4-593a-69787be0115e/mzaf_4144644760952327890.plus.aac.p.m4a",
 "url": "https://music.apple.com/de/album/champions/6849120781?i=6849120784&uo=4",
 "ms": 151585,
-"kind": "trend",
+"kind": "deutsch",
 "tags": [
-"selbstbewusst",
+"sport",
 "auto",
-"nacht",
-"stadt"
+"selbstbewusst"
 ],
 "explicit": true,
 "rank": 28,
+"cv": 2,
 "chorus": 44.7
 },
 {
@@ -3523,15 +3712,14 @@
 "preview": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview211/v4/fa/7c/f1/fa7cf1db-00b6-ccc9-6d09-7931cbda910e/mzaf_2595390049556041231.plus.aac.p.m4a",
 "url": "https://music.apple.com/de/album/issa/6801468850?i=6801468864&uo=4",
 "ms": 144861,
-"kind": "trend",
+"kind": "deutsch",
 "tags": [
-"selbstbewusst",
-"auto",
-"nacht",
-"stadt"
+"stadt",
+"freunde"
 ],
 "explicit": true,
 "rank": 29,
+"cv": 2,
 "chorus": 40.3
 },
 {
@@ -3544,13 +3732,14 @@
 "ms": 142613,
 "kind": "trend",
 "tags": [
-"liebe",
 "nacht",
-"drinnen"
+"auto",
+"selbstbewusst"
 ],
 "explicit": true,
 "rank": 31,
-"chorus": 115.2
+"cv": 2,
+"chorus": 15.2
 },
 {
 "id": "255615879",
@@ -3566,6 +3755,7 @@
 ],
 "explicit": false,
 "rank": 36,
+"cv": 2,
 "chorus": 12.5
 },
 {
@@ -3583,7 +3773,8 @@
 ],
 "explicit": false,
 "rank": 38,
-"chorus": 48.2
+"cv": 2,
+"chorus": 41.0
 },
 {
 "id": "347010852",
@@ -3599,6 +3790,7 @@
 ],
 "explicit": false,
 "rank": 39,
+"cv": 2,
 "chorus": 8.6
 },
 {
@@ -3615,7 +3807,8 @@
 ],
 "explicit": false,
 "rank": 41,
-"chorus": 24.3
+"cv": 2,
+"chorus": 9.5
 },
 {
 "id": "1444323542",
@@ -3631,7 +3824,8 @@
 ],
 "explicit": false,
 "rank": 45,
-"chorus": 68.2
+"cv": 2,
+"chorus": 57.6
 },
 {
 "id": "1844932150",
@@ -3649,6 +3843,7 @@
 ],
 "explicit": false,
 "rankUS": 1,
+"cv": 2,
 "chorus": 59.9
 },
 {
@@ -3668,6 +3863,7 @@
 ],
 "explicit": true,
 "rankUS": 2,
+"cv": 2,
 "chorus": 101.9
 },
 {
@@ -3687,7 +3883,8 @@
 ],
 "explicit": true,
 "rankUS": 3,
-"chorus": 15.1
+"cv": 2,
+"chorus": 28.9
 },
 {
 "id": "6792676860",
@@ -3705,6 +3902,7 @@
 ],
 "explicit": false,
 "rankUS": 4,
+"cv": 2,
 "chorus": 40.7
 },
 {
@@ -3723,6 +3921,7 @@
 ],
 "explicit": false,
 "rankUS": 5,
+"cv": 2,
 "chorus": 42.7
 },
 {
@@ -3742,6 +3941,7 @@
 ],
 "explicit": true,
 "rankUS": 6,
+"cv": 2,
 "chorus": null
 },
 {
@@ -3761,6 +3961,7 @@
 ],
 "explicit": true,
 "rankUS": 8,
+"cv": 2,
 "chorus": 49.1
 },
 {
@@ -3780,6 +3981,7 @@
 ],
 "explicit": true,
 "rankUS": 10,
+"cv": 2,
 "chorus": 59.5
 },
 {
@@ -3799,6 +4001,7 @@
 ],
 "explicit": true,
 "rankUS": 12,
+"cv": 2,
 "chorus": 26.4
 },
 {
@@ -3816,6 +4019,7 @@
 ],
 "explicit": false,
 "rankUS": 13,
+"cv": 2,
 "chorus": 38.8
 },
 {
@@ -3835,6 +4039,7 @@
 ],
 "explicit": true,
 "rankUS": 14,
+"cv": 2,
 "chorus": 75.3
 },
 {
@@ -3853,6 +4058,7 @@
 ],
 "explicit": true,
 "rankUS": 16,
+"cv": 2,
 "chorus": 50.9
 },
 {
@@ -3872,6 +4078,7 @@
 ],
 "explicit": true,
 "rankUS": 17,
+"cv": 2,
 "chorus": 102.8
 },
 {
@@ -3891,7 +4098,8 @@
 ],
 "explicit": true,
 "rankUS": 19,
-"chorus": 151.0
+"cv": 2,
+"chorus": 81.8
 },
 {
 "id": "1506297772",
@@ -3910,7 +4118,8 @@
 ],
 "explicit": true,
 "rankUS": 20,
-"chorus": 22.4
+"cv": 2,
+"chorus": 16.6
 },
 {
 "id": "1817609514",
@@ -3927,6 +4136,7 @@
 ],
 "explicit": false,
 "rankUS": 21,
+"cv": 2,
 "chorus": 73.7
 },
 {
@@ -3946,6 +4156,7 @@
 ],
 "explicit": true,
 "rankUS": 22,
+"cv": 2,
 "chorus": 70.3
 },
 {
@@ -3964,6 +4175,7 @@
 ],
 "explicit": false,
 "rankUS": 23,
+"cv": 2,
 "chorus": 39.0
 },
 {
@@ -3982,7 +4194,8 @@
 ],
 "explicit": false,
 "rankUS": 24,
-"chorus": 56.3
+"cv": 2,
+"chorus": 38.3
 },
 {
 "id": "6842594061",
@@ -4001,26 +4214,8 @@
 ],
 "explicit": true,
 "rankUS": 25,
+"cv": 2,
 "chorus": 0.0
-},
-{
-"id": "1621119426",
-"title": "I'M DAT N***A",
-"artist": "Future",
-"art": "https://is1-ssl.mzstatic.com/image/thumb/Music122/v4/65/f2/06/65f2067b-a8ea-239c-c219-8e0f0282dcea/196589073693.jpg/300x300bb.jpg",
-"preview": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview221/v4/c8/40/0b/c8400bc1-1a56-56f0-ef19-0958f6ce510a/mzaf_9365424036238205362.plus.aac.p.m4a",
-"url": "https://music.apple.com/us/album/im-dat-n-a/1621119097?i=1621119426&uo=4",
-"ms": 271840,
-"kind": "trend",
-"tags": [
-"selbstbewusst",
-"auto",
-"nacht",
-"stadt"
-],
-"explicit": true,
-"rankUS": 26,
-"chorus": 146.9
 },
 {
 "id": "1530123009",
@@ -4039,7 +4234,8 @@
 ],
 "explicit": true,
 "rankUS": 27,
-"chorus": 124.7
+"cv": 2,
+"chorus": 30.0
 },
 {
 "id": "1802103970",
@@ -4057,6 +4253,7 @@
 ],
 "explicit": false,
 "rankUS": 28,
+"cv": 2,
 "chorus": 43.3
 },
 {
@@ -4075,6 +4272,7 @@
 ],
 "explicit": true,
 "rankUS": 29,
+"cv": 2,
 "chorus": null
 },
 {
@@ -4093,6 +4291,7 @@
 ],
 "explicit": false,
 "rankUS": 30,
+"cv": 2,
 "chorus": 28.6
 },
 {
@@ -4112,6 +4311,7 @@
 ],
 "explicit": true,
 "rankUS": 31,
+"cv": 2,
 "chorus": 91.6
 },
 {
@@ -4131,6 +4331,7 @@
 ],
 "explicit": true,
 "rankUS": 32,
+"cv": 2,
 "chorus": 0.2
 },
 {
@@ -4150,6 +4351,7 @@
 ],
 "explicit": true,
 "rankUS": 34,
+"cv": 2,
 "chorus": 104.5
 },
 {
@@ -4168,6 +4370,7 @@
 ],
 "explicit": false,
 "rankUS": 35,
+"cv": 2,
 "chorus": 30.2
 },
 {
@@ -4187,6 +4390,7 @@
 ],
 "explicit": true,
 "rankUS": 36,
+"cv": 2,
 "chorus": 118.7
 },
 {
@@ -4206,6 +4410,7 @@
 ],
 "explicit": true,
 "rankUS": 38,
+"cv": 2,
 "chorus": 65.8
 },
 {
@@ -4224,7 +4429,8 @@
 ],
 "explicit": true,
 "rankUS": 39,
-"chorus": 136.4
+"cv": 2,
+"chorus": null
 },
 {
 "id": "1813021660",
@@ -4242,6 +4448,7 @@
 ],
 "explicit": false,
 "rankUS": 41,
+"cv": 2,
 "chorus": 196.9
 },
 {
@@ -4260,7 +4467,8 @@
 ],
 "explicit": true,
 "rankUS": 42,
-"chorus": 51.0
+"cv": 2,
+"chorus": 13.2
 },
 {
 "id": "1796270267",
@@ -4278,7 +4486,8 @@
 ],
 "explicit": false,
 "rankUS": 43,
-"chorus": 38.5
+"cv": 2,
+"chorus": 27.2
 },
 {
 "id": "1239976610",
@@ -4296,6 +4505,7 @@
 ],
 "explicit": true,
 "rankUS": 44,
+"cv": 2,
 "chorus": 47.0
 },
 {
@@ -4313,7 +4523,8 @@
 ],
 "explicit": true,
 "rankUS": 46,
-"chorus": 149.7
+"cv": 2,
+"chorus": 13.7
 },
 {
 "id": "1418213269",
@@ -4332,6 +4543,7 @@
 ],
 "explicit": true,
 "rankUS": 47,
+"cv": 2,
 "chorus": 37.1
 },
 {
@@ -4351,7 +4563,8 @@
 ],
 "explicit": true,
 "rankUS": 48,
-"chorus": 65.0
+"cv": 2,
+"chorus": 5.2
 },
 {
 "id": "1884403093",
@@ -4369,6 +4582,7 @@
 ],
 "explicit": false,
 "rankUS": 49,
+"cv": 2,
 "chorus": 0.3
 },
 {
@@ -4387,6 +4601,7 @@
 ],
 "explicit": false,
 "rankUS": 50,
+"cv": 2,
 "chorus": 46.7
 }
 ]

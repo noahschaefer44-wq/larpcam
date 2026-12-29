@@ -436,3 +436,46 @@ struct StorySheet: View {
         }
     }
 }
+
+/// Öffnet die Story aus der laufenden Kamera
+struct StoryFromCamera: ViewModifier {
+    @ObservedObject var cam: CameraModel
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: cam.storyItem?.id) { _, id in id == nil ? cam.resume() : cam.pause() }
+            .sheet(item: $cam.storyItem) { o in StoryForItem(item: o.item, songs: o.songs) }
+    }
+}
+
+/// Song zum letzten Foto, während die Kamera offen bleibt
+struct SongOfferPill: View {
+    @ObservedObject var cam: CameraModel
+
+    var body: some View {
+        ZStack {
+            if let o = cam.songOffer, cam.held == 0, cam.countdown == nil, let song = o.songs.chosen {
+                Button { cam.songOffer = nil; cam.storyItem = o } label: { label(song) }
+                    .buttonStyle(PressStyle())
+                    .accessibilityLabel("Story mit \(song.title) von \(song.artist)")
+                    .transition(.opacity)
+            }
+        }
+        .animation(.easeOut(duration: 0.2), value: cam.songOffer?.id)
+    }
+
+    private func label(_ song: Song) -> some View {
+        HStack(spacing: 8) {
+            Cover(song: song, size: 28)
+            Text(song.title.count > 24 ? String(song.title.prefix(22)) + "…" : song.title)
+            Text("Story").foregroundStyle(Palette.acc)
+        }
+        .font(.system(size: 13, weight: .medium))
+        .foregroundStyle(Palette.ink)
+        .padding(.leading, 8)
+        .padding(.trailing, 14)
+        .frame(height: 44)
+        .fixedSize()
+        .glass(Capsule())
+    }
+}

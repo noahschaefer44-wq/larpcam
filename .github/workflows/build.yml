@@ -116,7 +116,7 @@ jobs:
             -skipPackagePluginValidation \
             -parallel-testing-enabled NO \
             $FILTER \
-            CODE_SIGNING_ALLOWED=NO 2>&1 | grep --line-buffered -E "Test Case|error:|XCTAssert|DEV |SELF |GAIC |EDITOR|LOOK|LUT |LAMA|ESRGAN|DEPTH|MASKS|STACK|FUSE|PLANET|PROBE|VIDEO|    in:|    out:|Executed" || true
+            CODE_SIGNING_ALLOWED=NO 2>&1 | grep --line-buffered -E "Test Case|error:|XCTAssert|DEV |SELF |GAIC |EDITOR|LOOK|LUT |LAMA|ESRGAN|DEPTH|MASKS|STACK|FUSE|PLANET|PROBE|VIDEO|SONG |STORY |    in:|    out:|Executed" || true
 
       - name: Kontaktbögen in den Zweig looks legen
         if: always()
