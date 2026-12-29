@@ -492,7 +492,7 @@ struct EditorScreen: View {
             }
 
             if settings.songSuggest {
-                SongLine(songs: songs, waiting: m.analyzing) { story = true }
+                SongLine(songs: songs, waiting: m.original == nil) { story = true }
                     .padding(.horizontal, 16)
                     .padding(.top, 12)
             }
@@ -519,11 +519,16 @@ struct EditorScreen: View {
         }
         .background(Palette.bg.ignoresSafeArea())
         .onAppear { m.load() }
-        .task(id: m.analyzing || m.original == nil) {
-            guard !m.analyzing, let img = m.original.flatMap({ CIImage(image: $0) }) else { return }
+        .task(id: m.original == nil) {
+            guard settings.songSuggest, let img = m.original.flatMap({ CIImage(image: $0) }) else { return }
             await songs.load(img, date: m.item.created)
         }
         .onDisappear { SongPlayer.shared.stop() }
+        .task(id: story) {
+            // auch ohne automatische Vorschläge: spätestens im Story-Blatt suchen
+            guard story, let img = m.original.flatMap({ CIImage(image: $0) }) else { return }
+            await songs.load(img, date: m.item.created)
+        }
         .sheet(isPresented: $story) { StorySheet(songs: songs, render: { await m.storyImage() }) }
         .onChange(of: m.params) { _, _ in m.render() }
         .onChange(of: tab) { _, t in

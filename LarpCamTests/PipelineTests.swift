@@ -729,12 +729,16 @@ final class SongTests: XCTestCase {
         let cg = try XCTUnwrap(Composer.ctx.createCGImage(photo, from: photo.extent))
         let jpg = try XCTUnwrap(UIImage(cgImage: cg).jpegData(compressionQuality: 0.9))
         let item = LibraryStore.shared.add(original: jpg, raw: false, processed: nil, params: EditParams())
-        try await shot("7-editor-song", seconds: 20, EditorScreen(item: item) {})
+        await LibraryStore.shared.develop(item)
         let now = LibraryStore.shared.items.first { $0.id == item.id } ?? item
-        try await shot("8-story", seconds: 10, StoryForItem(item: now))
+        try await shot("7-editor-song", seconds: 40, EditorScreen(item: now) {})
+        try await shot("8-story", seconds: 40, StoryForItem(item: now))
         let s = SongSuggester()
         await s.load(photo, date: Date())
         XCTAssertNotNil(s.chosen)
+        let story = FrameComposer.story(cg, watermark: true)
+        let own = StorySheet.OwnSong(url: URL(fileURLWithPath: "/tmp/x.m4a"), name: "Mein Song (Live im Wohnzimmer)", duration: 201, start: 48)
+        try await shot("10-story-eigener-song", seconds: 3, StorySheet(songs: s, own: own) { story })
         CameraModel.staged = true; CameraModel.stagedImage = photo
         defer { CameraModel.staged = false; CameraModel.stagedImage = nil }
         let cam = CameraModel()

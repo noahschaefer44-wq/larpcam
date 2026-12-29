@@ -126,6 +126,12 @@ struct StorySheet: View {
     @State private var own: OwnSong?
     @State private var problem: String?
 
+    init(songs: SongSuggester, own: OwnSong? = nil, render: @escaping () async -> CGImage?) {
+        self.songs = songs
+        self.render = render
+        _own = State(initialValue: own)
+    }
+
     struct OwnSong: Equatable {
         var url: URL
         var name: String

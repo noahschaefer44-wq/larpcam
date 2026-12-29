@@ -111,12 +111,10 @@ enum StoryVideo {
     static func loudest(_ env: [Float], perSecond: Double, length: Double) -> Double? {
         let n = Int(length * perSecond)
         guard n > 0, env.count > n else { return nil }
-        var sum = env[0..<n].reduce(0, +), best = sum, at = 0
-        for i in n..<env.count {
-            sum += env[i] - env[i - n]
-            // erst eine deutlich lautere Stelle zählt, sonst gewinnt der erste Refrain
-            if sum > best * 1.03 { best = sum; at = i - n + 1 }
-        }
+        var sums = [env[0..<n].reduce(0, +)]
+        for i in n..<env.count { sums.append(sums[sums.count - 1] + env[i] - env[i - n]) }
+        // die erste fast gleich laute Stelle, sonst gewinnt immer der letzte Refrain
+        guard let top = sums.max(), let at = sums.firstIndex(where: { $0 >= top * 0.97 }) else { return nil }
         return Double(at) / perSecond
     }
 
