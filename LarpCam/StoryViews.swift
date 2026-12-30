@@ -18,6 +18,23 @@ struct Cover: View {
     }
 }
 
+/// Interpret und Zusatz in einer Zeile. Wird es eng, kürzt nur der Interpret.
+private struct Byline: View {
+    let artist: String
+    let detail: String?
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Text(artist).truncationMode(.tail)
+            if let detail { Text(detail).foregroundStyle(Palette.mut).layoutPriority(1) }
+        }
+        .font(.system(size: 13))
+        .monospacedDigit()
+        .foregroundStyle(Palette.sec)
+        .lineLimit(1)
+    }
+}
+
 private struct PlayButton: View {
     let song: Song
     @ObservedObject private var player = SongPlayer.shared
@@ -52,8 +69,7 @@ struct SongLine: View {
                         Cover(song: s, size: 40)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(s.title).font(.system(size: 15, weight: .medium)).foregroundStyle(Palette.ink)
-                            Text([s.artist, s.passage].compactMap { $0 }.joined(separator: ", "))
-                                .font(.system(size: 13)).monospacedDigit().foregroundStyle(Palette.sec)
+                            Byline(artist: s.artist, detail: s.passage)
                         }
                         .lineLimit(1)
                     } else {
@@ -289,8 +305,7 @@ struct StorySheet: View {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(s.title).font(.system(size: 16, weight: .medium))
                                     .foregroundStyle(songs.chosen == s ? Palette.acc : Palette.ink)
-                                Text([s.artist, s.badge].compactMap { $0 }.joined(separator: ", "))
-                                    .font(.system(size: 13)).monospacedDigit().foregroundStyle(Palette.sec)
+                                Byline(artist: s.artist, detail: s.badge)
                             }
                             .lineLimit(1)
                             Spacer(minLength: 8)
